@@ -13,8 +13,6 @@ TARGETS = {"sp16": "SP-16", "mpc": "MPC-Sample", "mac": "macOS-universal", "win"
 
 
 def payload(target):
-    if target == "sp16":
-        return [(BUILD / "LateNightFM-sp16.clap", "LateNightFM.clap")]
     if target == "mpc":
         return [(BUILD / "LateNightFM.clap", "Melodee/Plugins/hdslave/hdslave Late Night FM.clap")]
     items = []
@@ -37,16 +35,46 @@ def payload(target):
     return items
 
 
-def package(target):
+def sp16_files():
+    """The DriftOS launcher installs just the instrument. Notices stay in the ZIP."""
+    binary = BUILD / "LateNightFM-sp16.clap"
+    if not binary.is_file() or binary.is_symlink():
+        raise ValueError(f"Expected regular file {binary}")
+    notices = [(ROOT / "LICENSE.txt").read_bytes()]
+    for name in ("MIT-clap", "MIT-sixteen", "MIT-melodee-screen", "OFL-departure-mono",
+                 "OFL-inter", "GCC-runtime-exception", "GPL-3.0"):
+        path = ROOT / "licenses" / (name + ".txt")
+        notices.extend([path.name.encode(), path.read_bytes()])
+    files = {"LateNightFM.clap": binary.read_bytes(),
+             "LICENSES.txt": b"\n\n".join(notices)}
+    manifest = ["type=plugin", "name=Late Night FM", f"version={VERSION}"]
+    for name, data in sorted(files.items()):
+        manifest.append(f"file {hashlib.sha256(data).hexdigest()} {len(data)} {name}")
+    files["package.txt"] = ("\n".join(manifest) + "\nend\n").encode()
+    return files
+
+
+def desktop_or_mpc_files(target):
     items = payload(target)
     for f in [ROOT / "README.md", ROOT / "LICENSE.txt", ROOT / "THIRD_PARTY.md",
               ROOT / "docs/performance.md", *sorted((ROOT / "docs").glob("*.webp")), *sorted((ROOT / "licenses").rglob("*.txt"))]:
         if "windows" in f.parts and target != "win":
             continue
         items.append((f, "LateNightFM/" + f.relative_to(ROOT).as_posix()))
+    return items
+
+
+def package(target):
+    extra = sp16_files() if target == "sp16" else {}
+    items = [] if target == "sp16" else desktop_or_mpc_files(target)
     path = DIST / f"LateNightFM-{VERSION}-{TARGETS[target]}.zip"
     tmp = path.with_suffix(".partial")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for name, data in extra.items():
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3
+            entry.external_attr = (0o100755 if name.endswith(".clap") else 0o100644) << 16
+            z.writestr(entry, data, zipfile.ZIP_DEFLATED, compresslevel=9)
         for source, name in items:
             if not source.is_file() or source.is_symlink():
                 raise ValueError(f"Expected regular file {source}")
@@ -54,6 +82,9 @@ def package(target):
     with zipfile.ZipFile(tmp) as z:
         if z.testzip() or len(z.namelist()) != len(set(z.namelist())):
             raise ValueError(f"Invalid archive {tmp}")
+        for name, data in extra.items():
+            if z.read(name) != data:
+                raise ValueError(f"Archive mismatch for {name}")
         for source, name in items:
             if z.read(name) != source.read_bytes():
                 raise ValueError(f"Archive mismatch for {name}")

@@ -4,7 +4,7 @@ An eight-voice, four-operator FM instrument for DriftOS on the SP-16, MPC Sample
 
 ![1991 Bass on the DriftOS Classic Play page with six encoder assignments](docs/sp16-play.webp)
 
-This is a local test build. It has not yet run on the SP-16 or MPC hardware. The desktop editions use the same engine and expose both CLAP and VST3.
+See [Installation](#installation) for the right package for your host. The desktop editions include CLAP and VST3. Testing so far covers software hosts and emulation. Physical SP-16 and MPC Sample checks are still pending.
 
 ### Changes in 0.2.4
 
@@ -134,9 +134,9 @@ The tests check quiet plucks for high-frequency noise during the note and releas
 
 | Target | File and location |
 | --- | --- |
-| DriftOS on SP-16 | Use the ARMv7 build as `Plugins/LateNightFM.clap` on the DriftOS stick. Select hdslave Late Night FM on a plug-in instrument track. |
+| DriftOS on SP-16 | Put the unopened SP-16 ZIP in `updates/` on a DriftOS stick and restart, or copy `LateNightFM.clap` into `Plugins/` by hand. Choose hdslave Late Night FM on a plug-in instrument track. |
 | MPC Sample with hdslaveOS | Use the AArch64 MPC build as `Melodee/Plugins/hdslave/hdslave Late Night FM.clap` on the card. |
-| macOS 11+ | Copy the complete universal bundles into `~/Library/Audio/Plug-Ins/CLAP/` or `~/Library/Audio/Plug-Ins/VST3/`. Local test builds are ad hoc signed. |
+| macOS 11+ | Copy the complete universal bundles into `~/Library/Audio/Plug-Ins/CLAP/` or `~/Library/Audio/Plug-Ins/VST3/`. These bundles are ad hoc signed and have no Apple notarization. |
 | Windows x64 | Put the CLAP file in `%COMMONPROGRAMFILES%\\CLAP` or the complete VST3 directory in `%COMMONPROGRAMFILES%\\VST3`. |
 
 Rescan the instrument list in the host. The two hardware editions share the plug-in id, so keep only the matching binary on each device.
@@ -166,6 +166,6 @@ cmake -S . -B build/win -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build/win --target LateNightFM LateNightFMVST3 format-test
 ```
 
-After signing both macOS bundles, run `python3 -B tools/package.py` to build and check all four local ZIPs. For one edition use `--target sp16`, `mpc`, `mac` or `win`. The SP-16 archive opens with LateNightFM.clap at its root. Copy that file into Plugins.
+After signing both macOS bundles, run `python3 -B tools/package.py` to build and check all four local ZIPs. For one edition use `--target sp16`, `mpc`, `mac` or `win`. The SP-16 ZIP contains `LateNightFM.clap`, a launcher manifest (`package.txt`) and `LICENSES.txt`.
 
 See the [license](LICENSE.txt) and [third-party notices](THIRD_PARTY.md).
