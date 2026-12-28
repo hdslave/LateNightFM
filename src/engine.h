@@ -10,7 +10,7 @@ constexpr int floorEg = 1023 * 65536;
 constexpr int countVoices = 8;
 struct Tables {
     uint16_t wave[8][1024];
-    int exp[256];
+    int16_t amplitude[512];
     int delta[64];
     float pitch[128 * 2 + 1];
     float speed[100];
@@ -28,8 +28,11 @@ struct Tables {
                 const int loss = s == 0 ? 4096 : int(-256 * std::log2(std::abs(s)) + .5);
                 wave[w][i] = uint16_t((loss << 1) | (s < 0));
             }
-        for (int i = 0; i < 256; ++i)
-            exp[i] = int(1024 * std::exp2((255 - i) / 256.0) + .5) * 4;
+        for (int i = 0; i < 256; ++i) {
+            int level = int(1024 * std::exp2((255 - i) / 256.0) + .5) * 4;
+            amplitude[2 * i] = int16_t(level);
+            amplitude[2 * i + 1] = int16_t(~level);
+        }
         delta[0] = 0;
         for (int i = 1; i <= 63; ++i) {
             // Average the four fractional rate patterns on a 16-sample grid.
@@ -152,7 +155,10 @@ struct Osc {
             env.step(t);
         int gap = target - tl;
         tl += std::abs(gap) < 16 ? gap : gap / 16;
-        loss = (tl >> 3) + (env.eg >> (14 + (env.phase == Env::Off ? 0 : shift))) + amp * am;
+        loss = 2 * ((tl >> 3) + (env.eg >> (14 + (env.phase == Env::Off ? 0 : shift))) + amp * am);
+        setPitch(pm);
+    }
+    void setPitch(float pm) {
         // Keep modulo phase defined even for extreme ratios above the internal sample rate.
         double d = double(hzStep) * (fixed ? 1 : pm);
         // A 20-bit phase step reproduces the small pitch offsets on low notes.
@@ -161,24 +167,26 @@ struct Osc {
     inline int sample(const Tables &t, int mod) {
         unsigned addr = ((phase >> 22) + unsigned(mod)) & 1023;
         phase += increment;
-        int word = table[addr], x = (word >> 1) + loss;
-        int sample = t.exp[x & 255] >> std::min(30, x >> 8);
-        return word & 1 ? -sample : sample;
+        // The complement plus a low-bit correction rounds negative samples toward zero.
+        int word = table[addr] + loss;
+        return (t.amplitude[word & 511] >> std::min(30, word >> 9)) + (word & 1);
     }
 };
 struct Voice {
     Osc ops[4];
     int key = -1, channel = 0, id = -1, velocity = 0, fb1 = 0, fb2 = 0, last = 0, carry = 0, fade = 0;
-    uint64_t start = 0;
+    uint64_t start = 0, order = 0;
     bool held = false, pedal = false;
     float tuning = 0;
     bool matches(int ch, int k, int nid) const {
         return key >= 0 && (ch < 0 || ch == channel) && (k < 0 || k == key) && (nid < 0 || nid == id);
     }
-    void configure(const Tables &t, const Patch &p, bool init) {
+    void configure(const Tables &t, const Patch &p, bool init, unsigned mask = 15) {
         int k = key + p[Transpose], a = p[Algorithm];
         float hz = 440 * t.ratio(float(k - 69));
         for (int i = 0; i < 4; ++i) {
+            if (!(mask & (1u << i)))
+                continue;
             int comp = (carriers(a) & (1 << i)) ? (a == 8 ? 16 : a >= 6 ? 13 : a == 5 ? 8 : 0) : 0;
             ops[i].prepare(t, &p[op(i + 1)], k, velocity, comp, hz, init);
         }
@@ -221,17 +229,19 @@ struct Voice {
     }
 };
 struct Engine {
-    Tables t;
     Patch p = bass;
     Voice voices[countVoices];
+    Tables t;
     float bend[16]{}, wheel[16]{};
     bool pedal[16]{};
-    uint64_t clock = 0;
+    // FM time can stand still for several host frames. Use arrival order for
+    // stealing and host event boundaries for same-frame velocity arbitration.
+    uint64_t clock = 0, order = 0;
     double fraction = 0, step = 1;
     float lfo = 0, heldNoise = 0, prev = 0, next = 0, dc = 0, volume = 0;
     uint32_t seed = 1;
     int until = 0, live = 0;
-    bool dirty = false;
+    unsigned dirty = 0;
     void (*ended)(void *, const Voice &) = nullptr;
     void *user = nullptr;
     void reset() {
@@ -243,10 +253,10 @@ struct Engine {
         }
         lfo = heldNoise = prev = next = dc = 0;
         seed = 1;
-        clock = live = until = 0;
+        clock = order = live = until = 0;
         fraction = 0;
         volume = p[Volume];
-        dirty = false;
+        dirty = 0;
     }
     void setup(double rate) {
         t.init();
@@ -257,8 +267,11 @@ struct Engine {
         if (p[i] == value)
             return;
         p[i] = value;
-        if (i == Algorithm || i == Transpose || i >= Globals)
-            dirty = true;
+        // Operator edits only invalidate that operator. Routing and key changes affect all four.
+        if (i == Algorithm || i == Transpose)
+            dirty = 15;
+        else if (i >= Globals)
+            dirty |= 1u << ((i - Globals) / Fields);
         if (!live)
             volume = p[Volume];
     }
@@ -282,30 +295,47 @@ struct Engine {
             return heldNoise;
         }
     }
-    void control(Voice &v, bool advance) {
-        float depth = p[Depth] + p[Wheel] * wheel[v.channel];
+    float modulation(const Voice &v) const {
         float factor = std::min(1.f, float(clock - v.start) / (1 + float(p[Delay] * p[Delay] * 25)));
         if (!p[Delay])
             factor = 1;
-        float mod = oscillator() * factor;
-        float pm = t.ratio(bend[v.channel] * p[Bend] + v.tuning + p[Tune] * .01f + mod * depth * .0075f);
+        return oscillator() * factor;
+    }
+    float pitch(const Voice &v, float mod) const {
+        float depth = p[Depth] + p[Wheel] * wheel[v.channel];
+        return t.ratio(bend[v.channel] * p[Bend] + v.tuning + p[Tune] * .01f + mod * depth * .0075f);
+    }
+    void tune(Voice &v, float semitones) {
+        if (v.tuning == semitones)
+            return;
+        v.tuning = semitones;
+        // Apply note expression before the next sample without moving any envelope or level ramp.
+        float pm = pitch(v, modulation(v));
+        for (auto &o : v.ops)
+            o.setPitch(pm);
+    }
+    void control(Voice &v, bool advance) {
+        float mod = modulation(v);
+        float pm = pitch(v, mod);
         int am = int((1 - mod) * p[Tremolo] * 5.f);
         for (auto &o : v.ops)
             o.control(t, pm, am, advance);
     }
-    void on(int ch, int k, int id, int vel) {
+    void on(int ch, int k, int id, int vel, uint64_t frameStart) {
         if (k < 0 || k > 127 || ch < 0 || ch > 15)
             return;
+        // Reuse a free slot first, then a release tail, a sustained note, or a held key.
+        const auto rank = [](const Voice &v) { return v.held ? 2 : v.pedal ? 1 : 0; };
         Voice *best = nullptr;
         for (auto &v : voices) {
             if (v.matches(ch, k, id) && (id >= 0 || v.id < 0)) {
-                if (v.start == clock && v.held && v.velocity > vel)
+                if (v.order > frameStart && v.held && v.velocity > vel)
                     return;
                 best = &v;
                 break;
             }
-            if (!best || (best->key >= 0 &&
-                          (v.key < 0 || v.held < best->held || (v.held == best->held && v.start < best->start))))
+            if (!best || (best->key >= 0 && (v.key < 0 || rank(v) < rank(*best) ||
+                                             (rank(v) == rank(*best) && v.order < best->order))))
                 best = &v;
         }
         auto &v = *best;
@@ -330,6 +360,7 @@ struct Engine {
         v.id = id;
         v.velocity = vel;
         v.start = clock;
+        v.order = ++order;
         v.fb1 = v.fb2 = 0;
         v.configure(t, p, true);
         control(v, false);
@@ -367,12 +398,12 @@ struct Engine {
             for (auto &v : voices)
                 if (v.key >= 0) {
                     if (dirty)
-                        v.configure(t, p, false);
+                        v.configure(t, p, false, dirty);
                     control(v, v.start != clock);
                     if (v.silent(carriers(p[Algorithm])))
                         finish(v);
                 }
-            dirty = false;
+            dirty = 0;
         }
         --until;
         ++clock;

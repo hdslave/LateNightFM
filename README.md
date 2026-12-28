@@ -1,10 +1,16 @@
-# hdslave Late Night 0.1.3
+# hdslave Late Night 0.1.4
 
 An eight-voice, four-operator FM instrument for DriftOS on the SP-16, MPC Sample with hdslaveOS, and macOS and Windows hosts. It starts on **1991 Bass**. Play a low note softly, strike it hard, then hold it. The bright edge should give way to a round fundamental.
 
 ![Tone page with the routing and four operator waves](docs/tone.webp)
 
 This is a local test build. It has not yet run on the SP-16 or MPC hardware. The desktop editions use the same engine and expose both CLAP and VST3.
+
+### Changes in 0.1.4
+
+A burst of more than eight notes now keeps the newest eight. Quiet retriggers on adjacent frames work at high sample rates, and CLAP per-note tuning takes effect before the next internal sample. A live panel edit survives a simultaneous host update. Automation resumes when the gesture closes.
+
+The engine now looks up signed operator amplitudes and recalculates only the operators affected by an edit. The default patch, eight factory sounds, panel, parameter IDs and saved sounds from 0.1.3 are unchanged.
 
 ### Changes in 0.1.3
 
@@ -42,7 +48,7 @@ In algorithm 2, OP4 and OP3 both modulate OP2, which modulates OP1. Amber marks 
 | OP1–4 Env | Attack, Decay 1, Level 1, Decay 2, Release and Shift. The first decay moves to Level 1. A second decay of zero holds there. Shift reduces envelope depth while the key is down. |
 | OP1–4 Touch | Velocity sensitivity, keyboard rate scaling, keyboard level scaling, AM enable, fixed frequency range and operator enable. Disable individual operators to hear their contribution. |
 
-There are 14 pages and 84 stepped parameters. The instrument accepts CLAP notes and MIDI, per-note tuning, channel pitch bend, modulation wheel, sustain, all sound off, reset controllers and all notes off. Same-key MIDI strikes retrigger. Distinct CLAP note ids can overlap. When all eight voices are busy the allocator prefers a released voice, then the oldest held voice.
+There are 14 pages and 84 stepped parameters. The instrument accepts CLAP notes and MIDI, per-note tuning, channel pitch bend, modulation wheel, sustain, all sound off, reset controllers and all notes off. Same-key MIDI strikes retrigger. Distinct CLAP note ids can overlap. For simultaneous strikes on the same key and note ID, the louder strike wins. When all eight voices are busy, the allocator takes a release tail first, then a pedal-held note, then a key still held down. The oldest note in each group goes first.
 
 **Factory sounds** include 1991 Bass, Copper Tines, Night Glass, Soft Current, Cable Pluck, Sub Station, Hollow Reed and Pure Sine. The last one is a simple starting point for programming.
 
@@ -75,7 +81,7 @@ Velocity between measured points, key scaling, pitch and amplitude modulation de
 
 ## Cost and test coverage
 
-The engine precomputes its tables at activation and reserves all voices in the instance. The render loop uses fixed storage and lookup tables. It requests sleep after voices and pending edits clear. A sample-accurate event can start a note within a block. Operator control changes take effect on the next internal control tick.
+The engine precomputes its tables at activation and reserves all voices in the instance. The 1 KiB amplitude table stores both polarities so that the sample loop can combine waveform and envelope attenuation in a single addition. The render loop uses fixed storage and lookup tables. It requests sleep after voices and pending edits clear. A sample-accurate event can start a note within a block. Operator control changes take effect on the next internal control tick.
 
 Run `tools/bench.sh` to profile 128-frame calls at 48 kHz in the MPC profiler image. Counts include the small host loop and subtract a zero-block run. The workloads cover idle, bass, eight voices, forced stealing and OP2 Level automation. These counts cannot establish a real device's audio deadline margin.
 
@@ -83,9 +89,9 @@ Measured with Callgrind on the AArch64 build, 768 blocks per case, using the sup
 
 | Idle | 1991 Bass, one note | Eight voices | Voice stealing | Eight voices with 16 OP2 edits per block |
 | ---: | ---: | ---: | ---: | ---: |
-| 4,121 | 41,793 | 185,127 | 193,058 | 254,845 |
+| 4,121 | 40,785 | 182,032 | 189,971 | 206,580 |
 
-The tests measure the attack across three velocities and the level drop at five pitches after 1.5 seconds. They also check block boundaries, parameter text, factory sounds, voice stealing, sustain, note ids, controller resets, state, output bounds, rejected edit events and panel navigation. Platform fingerprints are separate because floating-point evaluation can differ across toolchains.
+The tests measure the attack across three velocities and the level drop at five pitches after 1.5 seconds. They also check block boundaries, high-rate retriggers, tuning at note onset, parameter text, factory sounds, voice stealing, sustain, note IDs, controller resets, state, output bounds, competing panel and host edits, rejected edit events and panel navigation. Platform fingerprints are separate because floating-point evaluation can differ across toolchains.
 
 ## Installation
 

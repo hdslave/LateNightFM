@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.27)
-project(LateNight VERSION 0.1.3 LANGUAGES C CXX)
+project(LateNight VERSION 0.1.4 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(DESKTOP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/desktop")
 set(CLAP_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/clap/include")

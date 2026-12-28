@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
-#define LATENIGHT_VERSION "0.1.3"
+#define LATENIGHT_VERSION "0.1.4"
 namespace latenight {
 enum Global {
     Algorithm,

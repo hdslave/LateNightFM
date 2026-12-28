@@ -180,7 +180,7 @@ struct Instance {
             }
         }
     }
-    void event(const clap_event_header_t *h) {
+    void event(const clap_event_header_t *h, uint64_t frameStart) {
 #ifdef LATENIGHT_VST3_INPUT
         Vst3ExpandedEvent decoded;
         if (h && h->space_id == vst3InputSpace)
@@ -201,12 +201,14 @@ struct Instance {
             if (applied != seq.load())
                 return;
             int prev = values[i].load();
+            // A host echo must not clear a queued edit, its retry flags or a live drag.
+            // Automation resumes as soon as the host accepts the end of the gesture.
+            if ((prev & ~ValueMask) || open[i])
+                return;
             if (prev == v + 112 && e.p[i] == v)
                 return;
             if (applied == seq.load() && values[i].compare_exchange_strong(prev, v + 112)) {
                 e.change(i, v);
-                if (open[i] && (prev & End))
-                    mark(i);
                 redraw();
             }
             break;
@@ -221,8 +223,8 @@ struct Instance {
                 return;
             if (h->type == CLAP_EVENT_NOTE_ON) {
                 if (n.port_index == 0 && std::isfinite(n.velocity))
-                    e.on(n.channel, n.key, n.note_id,
-                         std::max(1, int(std::clamp(n.velocity, 0., 1.) * 127 + .5)));
+                    e.on(n.channel, n.key, n.note_id, std::max(1, int(std::clamp(n.velocity, 0., 1.) * 127 + .5)),
+                         frameStart);
             } else
                 e.off(n.channel, n.key, n.note_id, h->type == CLAP_EVENT_NOTE_CHOKE);
             break;
@@ -234,7 +236,7 @@ struct Instance {
             if (n.expression_id == CLAP_NOTE_EXPRESSION_TUNING && n.port_index <= 0 && std::isfinite(n.value))
                 for (auto &v : e.voices)
                     if (v.matches(n.channel, n.key, n.note_id))
-                        v.tuning = float(std::clamp(n.value, -120., 120.));
+                        e.tune(v, float(std::clamp(n.value, -120., 120.)));
             break;
         }
         case CLAP_EVENT_MIDI: {
@@ -245,7 +247,7 @@ struct Instance {
                 return;
             int a = m.data[0] & 240, ch = m.data[0] & 15, k = m.data[1] & 127, v = m.data[2] & 127;
             if (a == 144 && v)
-                e.on(ch, k, -1, v);
+                e.on(ch, k, -1, v, frameStart);
             else if (a == 128 || a == 144)
                 e.off(ch, k, -1, false);
             else if (a == 224)
@@ -280,6 +282,7 @@ struct Instance {
                 ++time;
             }
         };
+        uint64_t frameStart = engine.order;
         bool sent = false;
         for (uint32_t i = 0; i < n; ++i) {
             auto h = in->get(in, i);
@@ -291,10 +294,12 @@ struct Instance {
             }
             if (frames && h->time >= frames)
                 continue;
-            if (frames)
+            if (frames && h->time > time) {
                 render(h->time);
+                frameStart = engine.order;
+            }
             if (frames || h->type == CLAP_EVENT_PARAM_VALUE)
-                event(h);
+                event(h, frameStart);
         }
         if (!sent)
             drain();

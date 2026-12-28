@@ -28,6 +28,7 @@ struct Events {
             clap_event_header header;
             clap_event_param_value param;
             clap_event_note note;
+            clap_event_note_expression_t expression;
             clap_event_midi midi;
         };
     };
@@ -54,6 +55,18 @@ struct Events {
         Any a{};
         a.note = {
             {sizeof(clap_event_note), time, CLAP_CORE_EVENT_SPACE_ID, type, 0}, id, 0, channel, key, velocity};
+        list.push_back(a);
+    }
+    void tune(uint32_t time, int16_t key, int32_t id, int16_t channel, double semitones) {
+        Any a{};
+        a.expression = {
+            {sizeof(clap_event_note_expression_t), time, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_EXPRESSION, 0},
+            CLAP_NOTE_EXPRESSION_TUNING,
+            id,
+            0,
+            channel,
+            key,
+            semitones};
         list.push_back(a);
     }
     void midi(uint32_t time, uint8_t status, uint8_t d1, uint8_t d2) {
@@ -238,6 +251,41 @@ static void bench() {
     }
 }
 #endif
+static void voiceEvents() {
+    // Identical timestamps must not cause repeated steals of slot zero.
+    Events overflow, newest;
+    for (int i = 0; i < 16; ++i) {
+        overflow.note(0, CLAP_EVENT_NOTE_ON, 40 + i, .85, i);
+        if (i >= 8)
+            newest.note(0, CLAP_EVENT_NOTE_ON, 40 + i, .85, i);
+    }
+    assert(render(overflow, 2048) == render(newest, 2048));
+
+    // Leave the oldest, pedalled note sounding. The newer release tail on channel 1 goes first.
+    Events sustained;
+    for (int i = 0; i < 8; ++i)
+        sustained.note(0, CLAP_EVENT_NOTE_ON, 40 + i, .85, i, i == 1 ? 1 : 0);
+    sustained.midi(10, 176, 64, 127);
+    sustained.note(12, CLAP_EVENT_NOTE_OFF, 40, 0, 0);
+    sustained.note(13, CLAP_EVENT_NOTE_OFF, 41, 0, 1, 1);
+    sustained.note(50, CLAP_EVENT_NOTE_ON, 55, .9, 8);
+    for (int i = 1; i <= 8; ++i)
+        sustained.note(80, CLAP_EVENT_NOTE_CHOKE, -1, 0, i, -1);
+    assert(peak(render(sustained, 2048), 100) > .01f);
+
+    // Tuning at note-on matches a pre-bent channel even between control ticks.
+    Events tuned, bent;
+    for (Events *e : {&tuned, &bent}) {
+        e->note(0, CLAP_EVENT_NOTE_ON, 40, .91, 1);
+        if (e == &bent)
+            e->midi(1, 225, 0, 96);
+        e->note(1, CLAP_EVENT_NOTE_ON, 60, .93, 2, 1);
+    }
+    tuned.tune(1, 60, 2, 1, 1.);
+    auto expected = render(bent, 2048);
+    assert(render(tuned, 2048) == expected);
+    assert(render(tuned, 2048, 1) == expected);
+}
 // Measure the public output independently of its exact sample fingerprint. The default
 // has a bright velocity-dependent strike and shorter decays further up the keyboard.
 static void bassResponse() {
@@ -350,6 +398,7 @@ int main(int argc, char **argv) {
         assert(presets->from_location(p, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, presetTable[i].key));
     };
     load(0);
+    voiceEvents();
     bassResponse();
     Events notes;
     notes.note(7, CLAP_EVENT_NOTE_ON, 57, .9, 15);
@@ -511,6 +560,20 @@ int main(int argc, char **argv) {
     params->flush(p, nullptr, &output);
     assert((sent == std::vector<int>{CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_VALUE,
                                      CLAP_EVENT_PARAM_GESTURE_END}));
+    // A host echo at frame zero must not erase an unflushed edit or strand its gesture.
+    sent.clear();
+    constexpr int decay = op(3, Decay);
+    ui->selector_turn(p, -3);
+    double edited, received;
+    assert(params->get_value(p, decay, &edited) && edited > 0);
+    Events echo;
+    echo.param(0, decay, 0);
+    params->flush(p, &echo.in, &output);
+    assert(params->get_value(p, decay, &received) && received == edited);
+    assert((sent == std::vector<int>{CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_VALUE,
+                                     CLAP_EVENT_PARAM_GESTURE_END}));
+    params->flush(p, &echo.in, &output);
+    assert(params->get_value(p, decay, &received) && received == 0);
     ui->selector_turn(p, 5);
     load(0);
     sent.clear();
@@ -552,6 +615,20 @@ int main(int argc, char **argv) {
         assert(p->activate(p, hz, 1, 4096) && p->start_processing(p));
         load(0);
         assert(peak(render(notes, 20000)) > .1);
+        if (hz >= 96000) {
+            // The FM clock has not advanced by frame one. Only frame-zero hits compete.
+            Events loud, soft, same, consecutive;
+            loud.midi(0, 144, 43, 124);
+            soft.midi(1, 144, 43, 16);
+            same.midi(0, 144, 43, 124);
+            same.midi(0, 144, 43, 16);
+            consecutive.midi(0, 144, 43, 124);
+            consecutive.midi(1, 144, 43, 16);
+            assert(render(same, 1024) == render(loud, 1024));
+            auto expected = render(soft, 1024);
+            assert(render(consecutive, 1024) == expected);
+            assert(render(consecutive, 1024, 1) == expected);
+        }
         p->stop_processing(p);
         p->deactivate(p);
     }
