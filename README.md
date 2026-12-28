@@ -1,2 +1,128 @@
-# LateNight
-Late Night four-operator FM synthesizer
+# hdslave Late Night 0.1.3
+
+An eight-voice, four-operator FM instrument for DriftOS on the SP-16, MPC Sample with hdslaveOS, and macOS and Windows hosts. It starts on **1991 Bass**. Play a low note softly, strike it hard, then hold it. The bright edge should give way to a round fundamental.
+
+![Tone page with the routing and four operator waves](docs/tone.webp)
+
+This is a local test build. It has not yet run on the SP-16 or MPC hardware. The desktop editions use the same engine and expose both CLAP and VST3.
+
+### Changes in 0.1.3
+
+Hosts register Late Night as a new instrument. The CLAP ID is `com.hdslave.latenight`, and the preset provider is `com.hdslave.latenight.presets`. The VST3 class, macOS bundles and saved sounds also have new identifiers. Rescan your host and add a fresh instance. Projects and saved states from the earlier prototypes do not transfer.
+
+### Changes in 0.1.2
+
+The panel has an olive patch display, amber selection lights, a routing diagram and wireframe previews of the operators. The diagrams update as you edit. The synthesis engine, **1991 Bass** default, factory sounds and 84 automation parameters stayed the same in 0.1.2.
+
+### Changes in 0.1.1
+
+**1991 Bass** holds its low notes longer than its high notes. The bright part of the attack fades more quickly as you play up the keyboard. The pitch modulation runs at about 3.31 Hz at the default Speed of 25. The output rolls off the deepest sub-bass below about 23 Hz.
+
+## Play and edit
+
+On SP-16 and desktop, the arrows beside the sound name step through the factory sounds. An asterisk marks an edited sound. Selecting a sound replaces the current edits and stops ringing voices. Save the project or a host preset first if you want to keep changes.
+
+- **SP-16** — Tap Tone, LFO or an operator along the bottom. The six encoders follow the six values on the screen. Drag a value vertically or use the selector to adjust the focused control. Press the selector to move focus. Tap an operator number in the routing diagram or its wireframe to open its Pitch page.
+- **Desktop** — Click the same tabs and drag the controls up and down. The editor follows host automation. The instrument presents a stereo output with the same signal on both sides.
+- **MPC Sample** — Use −/+ for pages and Shift with −/+ for sounds. Turn the wheel to move the focus across both banks of three. Push to edit and push again to finish. The three knobs follow the visible bank. Amber marks under the values show physical knob positions until pickup.
+
+![MPC panel with the first three controls](docs/mpc.webp)
+
+### Shape 1991 Bass
+
+In algorithm 2, OP4 and OP3 both modulate OP2, which modulates OP1. Amber marks the carriers that reach the output, and pale green marks the modulators. OP1 controls the body of the bass. Turn down **OP4 Level** a few steps to soften the bite. Raise **OP2 Level** to bring out the second harmonic. **OP3 Decay 1** controls how fast its extra edge falls away. Higher rate values move faster. The wireframes show the waveform, level and first decay toward Level 1. They stay still while the note plays.
+
+![OP3 envelope page](docs/envelope.webp)
+
+| Page | Controls and use |
+| --- | --- |
+| Tone | Algorithm selects one of eight routings. Feedback returns OP4 to itself. Transpose is in semitones, Tune in cents and Bend in semitones. Output sets the final level. |
+| LFO | Choose saw, square, triangle or random hold. Speed and Delay set the modulation rate and fade-in. Pitch is the base depth, Wheel adds pitch modulation with CC1 and Tremolo controls operators with AM on. |
+| OP1–4 Pitch | Level, coarse ratio, W1–W8 wave, detune, fine and ratio/fixed mode. The wave header reports the combined ratio or fixed frequency. |
+| OP1–4 Env | Attack, Decay 1, Level 1, Decay 2, Release and Shift. The first decay moves to Level 1. A second decay of zero holds there. Shift reduces envelope depth while the key is down. |
+| OP1–4 Touch | Velocity sensitivity, keyboard rate scaling, keyboard level scaling, AM enable, fixed frequency range and operator enable. Disable individual operators to hear their contribution. |
+
+There are 14 pages and 84 stepped parameters. The instrument accepts CLAP notes and MIDI, per-note tuning, channel pitch bend, modulation wheel, sustain, all sound off, reset controllers and all notes off. Same-key MIDI strikes retrigger. Distinct CLAP note ids can overlap. When all eight voices are busy the allocator prefers a released voice, then the oldest held voice.
+
+**Factory sounds** include 1991 Bass, Copper Tines, Night Glass, Soft Current, Cable Pluck, Sub Station, Hollow Reed and Pure Sine. The last one is a simple starting point for programming.
+
+## Sound model
+
+1991 Bass uses the settings of **C15 Lately Bass** from the [TX81Z factory bank archive](https://refacedx.martintarenskeen.nl/Reface-TX81Z.html). These are the starting values, in front-panel operator order. Feedback is 7 and transpose is −12.
+
+| Operator | Ratio | Wave | Level | Detune | Attack | Decay 1 | Level 1 | Decay 2 | Release | Velocity |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0.50 | 1 | 99 | 0 | 31 | 9 | 0 | 0 | 8 | 0 |
+| 2 | 0.50 | 1 | 74 | 0 | 31 | 9 | 0 | 0 | 8 | 1 |
+| 3 | 1.00 | 5 | 71 | −3 | 31 | 17 | 0 | 0 | 8 | 1 |
+| 4 | 1.00 | 1 | 79 | 0 | 31 | 16 | 3 | 7 | 8 | 3 |
+
+The [owner's manual](https://www.patchmanmusic.com/manuals/TX81z_E-UM_HiQ.pdf) describes the eight algorithms, wave choices, editing and envelopes. The model also draws on [operator level and velocity observations](https://nornand.hatenablog.com/entry/2020/11/21/201911), [waveform analysis](https://wave.hatenablog.com/entry/2021/09/12/234500) and the [service manual](https://mgregory22.me/tx81z/files/Yamaha_TX81Z_ServiceManual.pdf#page=30).
+
+The engine runs the feedback loop at 3,579,545 / 64 Hz. Each operator uses a 32-bit accumulator with a 20-bit phase step, 1,024 phase addresses, logarithmic attenuation and an exponential lookup. Two previous samples feed OP4. Envelope rates are averaged over 16 internal samples. Linear interpolation converts the result to the host sample rate.
+
+### What was measured
+
+For the keyboard and velocity comparison, we used the original note files in [PatchArena’s LatelyBass set](https://patcharena.com/downloads/comment.php?dlid=1006), without sampler filters, sample looping or effects. We compared 21 pitches from MIDI 36 to 96 in three layers. The synth used velocities 43, 85 and 127. Only the sampled layer ranges are known. An [isolated C3 note](https://freewavesamples.com/yamaha-tx81z-lately-bass-c3) provides a separate check.
+
+A second [hardware sampling session](https://www.reddit.com/r/synthesizers/comments/lc97vm/i_liked_the_lately_bass_patch_from_the_yamaha/) covers 61 keys at nine velocity layers. Using the file labels as velocities, mean harmonic error fell from 3.15 to 0.96 dB and decay error from 2.20 to 0.20 dB compared with 0.1.0. Soft strikes remain the least certain because the source MIDI velocities are unconfirmed. On the separate C3 check the harmonic error rose from 0.355 to 0.404 dB.
+
+We measured the first eight harmonics in nine windows from the attack to 1.5 seconds. We normalized each window to its strongest partial and averaged absolute errors for reference partials within 35 dB of the peak. Decay error uses the change in RMS level from the first window. These comparisons cover held notes on the default patch. The plug-in contains no recordings.
+
+The measurements support a common pitch-dependent envelope clock for carriers and modulators. The 0.1.0 carrier-only correction is gone. Rate scale 1 steps once an octave. A shorter phase step and revised detune bring the pitch of the low notes closer to the recordings. The modulation rate uses interpolation between [measured LFO register values](https://nornand.hatenablog.com/entry/2020/11/25/171659). The output filter is an estimate from the ratio between the fundamental and the second harmonic. It may include the effect of the recording chain.
+
+Velocity between measured points, key scaling, pitch and amplitude modulation depth, fine tuning, fixed frequencies, feedback and envelope timing remain approximations. The output includes level smoothing, a short voice replacement fade and a soft peak limit. The instrument omits the DAC noise model, performance multitimbrality, SysEx loading and sample playback.
+
+## Cost and test coverage
+
+The engine precomputes its tables at activation and reserves all voices in the instance. The render loop uses fixed storage and lookup tables. It requests sleep after voices and pending edits clear. A sample-accurate event can start a note within a block. Operator control changes take effect on the next internal control tick.
+
+Run `tools/bench.sh` to profile 128-frame calls at 48 kHz in the MPC profiler image. Counts include the small host loop and subtract a zero-block run. The workloads cover idle, bass, eight voices, forced stealing and OP2 Level automation. These counts cannot establish a real device's audio deadline margin.
+
+Measured with Callgrind on the AArch64 build, 768 blocks per case, using the supplied benchmark. These are instructions executed per block including the test harness.
+
+| Idle | 1991 Bass, one note | Eight voices | Voice stealing | Eight voices with 16 OP2 edits per block |
+| ---: | ---: | ---: | ---: | ---: |
+| 4,121 | 41,793 | 185,127 | 193,058 | 254,845 |
+
+The tests measure the attack across three velocities and the level drop at five pitches after 1.5 seconds. They also check block boundaries, parameter text, factory sounds, voice stealing, sustain, note ids, controller resets, state, output bounds, rejected edit events and panel navigation. Platform fingerprints are separate because floating-point evaluation can differ across toolchains.
+
+## Installation
+
+| Target | File and location |
+| --- | --- |
+| DriftOS on SP-16 | Use the ARMv7 build as `Plugins/LateNight.clap` on the DriftOS stick. Select hdslave Late Night on a plug-in instrument track. |
+| MPC Sample with hdslaveOS | Use the AArch64 MPC build as `Melodee/Plugins/hdslave/hdslave Late Night.clap` on the card. |
+| macOS 11+ | Copy the complete universal bundles into `~/Library/Audio/Plug-Ins/CLAP/` or `~/Library/Audio/Plug-Ins/VST3/`. Local test builds are ad hoc signed. |
+| Windows x64 | Put the CLAP file in `%COMMONPROGRAMFILES%\\CLAP` or the complete VST3 directory in `%COMMONPROGRAMFILES%\\VST3`. |
+
+Rescan the instrument list in the host. The two hardware editions share the plug-in id, so keep only the matching binary on each device.
+
+## Building
+
+The SP-16 toolchain image provides the ARM compiler, sysroot, glibc checker and QEMU. The MPC uses the Melodee builder and profiler images. Set DOCKER_CONTEXT to the context holding these images.
+
+```sh
+./build.sh sp16-test
+./build.sh test sanitize
+tools/bench.sh
+```
+
+The hardware builds write build/LateNight-sp16.clap and build/LateNight.clap. Tests also produce WAVs, panel captures and fingerprints. Each demo plays MIDI keys 60 and 48 at velocities 48, 96 and 127, with complete releases. The headless integration script tools/driftos-test.sh runs in a DriftOS host container with the project at /work and a matching headless build mounted at /drift.
+
+For desktop builds use CMake 3.27+, Ninja and an Apple or MinGW-w64 compiler. The VST3 bridge fetches pinned sources on the first build. Use `-DLATENIGHT_BUILD_VST3=OFF` for a CLAP-only build.
+
+```sh
+cmake -S . -B build/mac -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+cmake --build build/mac --target LateNight LateNightVST3 format-test
+build/mac/format-test "$PWD/build/mac/clap/LateNight.clap" "$PWD/build/mac/vst3/LateNight.vst3"
+
+cmake -S . -B build/win -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-x64.cmake -DCMAKE_MODULE_LINKER_FLAGS=-static
+cmake --build build/win --target LateNight LateNightVST3 format-test
+```
+
+After signing both macOS bundles, run `python3 -B tools/package.py` to build and check all four local ZIPs. For one edition use `--target sp16`, `mpc`, `mac` or `win`. The SP-16 archive opens with LateNight.clap at its root. Copy that file into Plugins.
+
+See the [license](LICENSE.txt) and [third-party notices](THIRD_PARTY.md).

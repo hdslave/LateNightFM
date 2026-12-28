@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Package locally built Late Night editions. No staging or network access."""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD, DIST = ROOT / "build", ROOT / "dist"
+VERSION = re.search(r'#define LATENIGHT_VERSION "([^"]+)"', (ROOT / "src/params.h").read_text())[1]
+TARGETS = {"sp16": "SP-16", "mpc": "MPC-Sample", "mac": "macOS-universal", "win": "Windows-x64"}
+
+
+def payload(target):
+    if target == "sp16":
+        return [(BUILD / "LateNight-sp16.clap", "LateNight.clap")]
+    if target == "mpc":
+        return [(BUILD / "LateNight.clap", "Melodee/Plugins/hdslave/hdslave Late Night.clap")]
+    items = []
+    for fmt in ("clap", "vst3"):
+        name = "LateNight." + fmt
+        base = BUILD / target / fmt
+        item = base / name
+        binary = item
+        if target == "mac":
+            binary = item / "Contents/MacOS/LateNight"
+            if not (item / "Contents/_CodeSignature/CodeResources").is_file():
+                raise ValueError(f"Sign the macOS bundle before packaging {item}")
+        elif fmt == "vst3":
+            binary = item / "Contents/x86_64-win/LateNight.vst3"
+        if not binary.is_file():
+            raise FileNotFoundError(binary)
+        for f in sorted(item.rglob("*")) if item.is_dir() else [item]:
+            if f.is_file() and not f.name.startswith("."):
+                items.append((f, f.relative_to(base).as_posix()))
+    return items
+
+
+def package(target):
+    items = payload(target)
+    for f in [ROOT / "README.md", ROOT / "LICENSE.txt", ROOT / "THIRD_PARTY.md",
+              *sorted((ROOT / "docs").glob("*.webp")), *sorted((ROOT / "licenses").rglob("*.txt"))]:
+        if "windows" in f.parts and target != "win":
+            continue
+        items.append((f, "LateNight/" + f.relative_to(ROOT).as_posix()))
+    path = DIST / f"LateNight-{VERSION}-{TARGETS[target]}.zip"
+    tmp = path.with_suffix(".partial")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for source, name in items:
+            if not source.is_file() or source.is_symlink():
+                raise ValueError(f"Expected regular file {source}")
+            z.write(source, name)
+    with zipfile.ZipFile(tmp) as z:
+        if z.testzip() or len(z.namelist()) != len(set(z.namelist())):
+            raise ValueError(f"Invalid archive {tmp}")
+        for source, name in items:
+            if z.read(name) != source.read_bytes():
+                raise ValueError(f"Archive mismatch for {name}")
+    tmp.replace(path)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return f"{digest}  {path.name}\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", choices=TARGETS, help="omit to package all four platforms")
+    args = parser.parse_args()
+    DIST.mkdir(exist_ok=True)
+    lines = "".join(package(t) for t in ([args.target] if args.target else TARGETS))
+    if not args.target:
+        (DIST / "SHA256SUMS.txt").write_text(lines)
+    print(lines, end="")
+
+
+if __name__ == "__main__":
+    main()

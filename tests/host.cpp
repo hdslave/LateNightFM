@@ -1,0 +1,562 @@
+#include <clap/clap.h>
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstdint>
+#include <cstring>
+#include <cmath>
+#include <dlfcn.h>
+#include <string>
+#include <vector>
+#include <utility>
+#include <algorithm>
+#include <chrono>
+#include "params.h"
+#include "wav.h"
+#include "png.h"
+#ifdef SP16
+#include <sixteen/screen.h>
+#include <sixteen/screen-v1.h>
+#elif defined(MPC)
+#include "sample_screen.h"
+#endif
+using namespace latenight;
+using Stereo = std::vector<float>;
+struct Events {
+    struct Any {
+        union {
+            clap_event_header header;
+            clap_event_param_value param;
+            clap_event_note note;
+            clap_event_midi midi;
+        };
+    };
+    std::vector<Any> list;
+    clap_input_events in{
+        this,
+        [](const clap_input_events *e) { return (uint32_t)static_cast<const Events *>(e->ctx)->list.size(); },
+        [](const clap_input_events *e, uint32_t i) {
+            return &static_cast<const Events *>(e->ctx)->list[i].header;
+        }};
+    void param(uint32_t time, clap_id id, double value) {
+        Any a{};
+        a.param = {{sizeof(clap_event_param_value), time, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0},
+                   id,
+                   nullptr,
+                   -1,
+                   -1,
+                   -1,
+                   -1,
+                   value};
+        list.push_back(a);
+    }
+    void note(uint32_t time, uint16_t type, int16_t key, double velocity, int32_t id = -1, int16_t channel = 0) {
+        Any a{};
+        a.note = {
+            {sizeof(clap_event_note), time, CLAP_CORE_EVENT_SPACE_ID, type, 0}, id, 0, channel, key, velocity};
+        list.push_back(a);
+    }
+    void midi(uint32_t time, uint8_t status, uint8_t d1, uint8_t d2) {
+        Any a{};
+        a.midi.header = {sizeof(clap_event_midi), time, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0};
+        a.midi.port_index = 0, a.midi.data[0] = status, a.midi.data[1] = d1, a.midi.data[2] = d2;
+        list.push_back(a);
+    }
+    void sort() {
+        std::stable_sort(list.begin(), list.end(),
+                         [](const Any &a, const Any &b) { return a.header.time < b.header.time; });
+    }
+};
+struct Stream {
+    std::vector<uint8_t> bytes;
+    size_t pos = 0;
+    clap_ostream_t out{this, [](const clap_ostream_t *st, const void *d, uint64_t n) -> int64_t {
+                           auto &b = static_cast<Stream *>(st->ctx)->bytes;
+                           auto *src = static_cast<const uint8_t *>(d);
+                           n = std::min<uint64_t>(n, 7);
+                           b.insert(b.end(), src, src + n);
+                           return n;
+                       }};
+    clap_istream_t in{this, [](const clap_istream_t *st, void *d, uint64_t n) -> int64_t {
+                          auto &s = *static_cast<Stream *>(st->ctx);
+                          n = std::min<uint64_t>({n, 5, s.bytes.size() - s.pos});
+                          std::memcpy(d, s.bytes.data() + s.pos, n);
+                          s.pos += n;
+                          return n;
+                      }};
+};
+static uint64_t hashAudio(const Stereo &s) {
+    uint64_t h = 14695981039346656037ull;
+    for (float f : s) {
+        uint32_t u;
+        std::memcpy(&u, &f, 4);
+        h = (h ^ u) * 1099511628211ull;
+    }
+    return h;
+}
+static bool reject = false;
+static std::vector<int> sent;
+static clap_output_events_t output{nullptr, [](const clap_output_events_t *, const clap_event_header_t *h) {
+                                       if (reject)
+                                           return false;
+                                       if (h->type != CLAP_EVENT_NOTE_END)
+                                           sent.push_back(h->type);
+                                       return true;
+                                   }};
+static clap_host_t host{CLAP_VERSION,
+                        nullptr,
+                        "test",
+                        "hdslave",
+                        "",
+                        "1",
+                        [](const clap_host_t *, const char *) -> const void * { return nullptr; },
+                        [](const clap_host_t *) { assert(false); },
+                        [](const clap_host_t *) {},
+                        [](const clap_host_t *) {}};
+static const clap_plugin_t *p;
+#if defined(COUNT_CALLBACKS)
+extern "C" __attribute__((used, noinline)) void measure_begin() {
+    asm volatile("nop" ::: "memory");
+}
+extern "C" __attribute__((used, noinline)) void measure_end() {
+    asm volatile("nop; nop" ::: "memory");
+}
+#endif
+static void block(Events &ev, float *l, float *r, int n) {
+    float *channels[] = {l, r};
+    clap_audio_buffer_t out{channels, nullptr, 2, 0, 0};
+    clap_process_t b{};
+    b.frames_count = n;
+    b.audio_outputs = &out;
+    b.audio_outputs_count = 1;
+    b.in_events = &ev.in;
+    b.out_events = &output;
+#ifdef COUNT_CALLBACKS
+    measure_begin();
+#endif
+    assert(p->process(p, &b) != CLAP_PROCESS_ERROR);
+#ifdef COUNT_CALLBACKS
+    measure_end();
+#endif
+    for (int i = 0; i < n; ++i)
+        assert(std::isfinite(l[i]) && std::abs(l[i]) < 1 && l[i] == r[i]);
+}
+static Stereo render(Events &schedule, int size, int chunk = 64) {
+    p->reset(p);
+    Stereo l(size), r(size);
+    Events ev;
+    size_t index = 0;
+    for (int pos = 0; pos < size; pos += chunk) {
+        int n = std::min(chunk, size - pos);
+        ev.list.clear();
+        while (index < schedule.list.size() && int(schedule.list[index].header.time) < pos + n) {
+            auto a = schedule.list[index++];
+            a.header.time -= pos;
+            ev.list.push_back(a);
+        }
+        block(ev, l.data() + pos, r.data() + pos, n);
+    }
+    return l;
+}
+static float peak(const Stereo &s, int from = 0) {
+    float m = 0;
+    for (size_t i = from; i < s.size(); ++i)
+        m = std::max(m, std::abs(s[i]));
+    return m;
+}
+#ifdef COUNT_CALLBACKS
+static void bench() {
+    for (int mode = 0; mode < 4; ++mode) {
+        p->reset(p);
+        Events ev;
+        float l[64], r[64];
+        Stereo sound;
+        for (int b = 0; b < 128; ++b) {
+            ev.list.clear();
+            if (b % (mode == 2 ? 8 : 64) == 0) {
+                for (int j = 0; j < (mode ? 8 : 1); ++j)
+                    ev.note(0, CLAP_EVENT_NOTE_ON, 42 + j, .9, mode ? b * 32 + j : -1);
+                if (mode == 2)
+                    for (int j = 0; j < 8; ++j)
+                        ev.note(12, CLAP_EVENT_NOTE_ON, 51 + j, .8, b * 32 + 8 + j);
+            }
+            if (mode == 3)
+                for (int j = 1; j <= 16; ++j)
+                    ev.param(j, Volume, 60 + (j + b) % 20);
+            block(ev, l, r, 64);
+            sound.insert(sound.end(), l, l + 64);
+        }
+        assert(peak(sound) > .05);
+        printf("scene %d %016llx\n", mode, (unsigned long long)hashAudio(sound));
+    }
+}
+#else
+static void bench() {
+    using clock = std::chrono::steady_clock;
+    for (int mode = 0; mode <= 3; ++mode) {
+        p->reset(p);
+        std::vector<double> cost;
+        Events ev;
+        float l[64], r[64];
+        double pair = 0, first = 0, last = 0, maxStrike = 0;
+        int over = 0, streak = 0, longest = 0;
+        for (int b = 0; b < 16000; ++b) {
+            ev.list.clear();
+            bool strike = b % (mode == 2 ? 8 : 64) == 0;
+            if (strike)
+                for (int j = 0; j < (mode ? 8 : 1); ++j)
+                    ev.note(0, CLAP_EVENT_NOTE_ON, 42 + j, .9, mode ? b * 32 + j : -1);
+            if (mode == 2 && strike)
+                for (int j = 0; j < 8; ++j)
+                    ev.note(12, CLAP_EVENT_NOTE_ON, 51 + j, .8, b * 32 + 8 + j);
+            if (mode == 3)
+                for (int j = 1; j <= 16; ++j)
+                    ev.param(j, Volume, 60 + (j + b) % 20);
+            auto t = clock::now();
+            block(ev, l, r, 64);
+            double dt = std::chrono::duration<double, std::micro>(clock::now() - t).count();
+            if (!b)
+                first = dt;
+            if (strike)
+                maxStrike = std::max(dt, maxStrike);
+            pair = std::max(pair, dt + last);
+            last = dt;
+            cost.push_back(dt);
+            if (dt > 64000000. / 44100) {
+                ++over;
+                longest = std::max(longest, ++streak);
+            } else
+                streak = 0;
+        }
+        double sum = 0;
+        for (auto v : cost)
+            sum += v;
+        std::sort(cost.begin(), cost.end());
+        printf("scene %d n=16000 us mean %.2f first %.2f p99 %.2f p999 %.2f max %.2f strikeMax %.2f pair %.2f "
+               "over %d run %d\n",
+               mode, sum / 16000, first, cost[15839], cost[15983], cost.back(), maxStrike, pair, over, longest);
+    }
+}
+#endif
+// Measure the public output independently of its exact sample fingerprint. The default
+// has a bright velocity-dependent strike and shorter decays further up the keyboard.
+static void bassResponse() {
+    constexpr int window = 5292; // 120 ms at 44.1 kHz
+    constexpr int late = 66150;  // 1.5 seconds
+    auto level = [](const float *x) {
+        double energy = 0;
+        for (int j = 0; j < window; ++j)
+            energy += double(x[j]) * x[j];
+        return 10 * std::log10(energy / window);
+    };
+    auto partial = [](const float *x, double hz) {
+        double re = 0, im = 0;
+        for (int j = 0; j < window; ++j) {
+            double t = 6.283185307179586 * j;
+            double y = x[j] * (.5 - .5 * std::cos(t / (window - 1)));
+            re += y * std::cos(t * hz / 44100);
+            im += y * std::sin(t * hz / 44100);
+        }
+        return 10 * std::log10(re * re + im * im);
+    };
+    auto strike = [](int key, int v) {
+        Events ev;
+        ev.note(0, CLAP_EVENT_NOTE_ON, key, v / 127., 7);
+        return render(ev, late + window);
+    };
+    for (const auto &point : {std::pair{36, 17.5}, {48, 18.1}, {60, 19.7}, {72, 24.6}, {84, 29.6}}) {
+        auto x = strike(point.first, 127);
+        double drop = level(x.data()) - level(x.data() + late);
+        assert(std::abs(drop - point.second) < .6);
+    }
+    for (const auto &point : {std::pair{43, 1.}, {85, 9.}, {127, 20.}}) {
+        auto x = strike(60, point.first);
+        double balance = partial(x.data(), 130.8128) - partial(x.data(), 65.4064);
+        assert(std::abs(balance - point.second) < .8);
+    }
+    puts("PASS 1991 Bass octave decay and velocity response");
+}
+
+int main(int argc, char **argv) {
+    assert(argc >= 3);
+    auto lib = dlopen(argv[1], RTLD_LOCAL | RTLD_NOW);
+    if (!lib) {
+        std::fprintf(stderr, "%s\n", dlerror());
+        return 1;
+    }
+    auto entry = static_cast<const clap_plugin_entry_t *>(dlsym(lib, "clap_entry"));
+    assert(entry && entry->init(argv[1]));
+    auto f = static_cast<const clap_plugin_factory_t *>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
+    assert(f && f->get_plugin_count(f) == 1);
+    const auto *descriptor = f->get_plugin_descriptor(f, 0);
+    assert(descriptor && std::strcmp(descriptor->id, "com.hdslave.latenight") == 0);
+    const auto *discovery = static_cast<const clap_preset_discovery_factory_t *>(
+        entry->get_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID));
+    assert(discovery && discovery->count(discovery) == 1);
+    const auto *provider = discovery->get_descriptor(discovery, 0);
+    assert(provider && std::strcmp(provider->id, "com.hdslave.latenight.presets") == 0);
+    p = f->create_plugin(f, &host, descriptor->id);
+    assert(p && p->init(p));
+    const auto *params = static_cast<const clap_plugin_params_t *>(p->get_extension(p, CLAP_EXT_PARAMS));
+    const auto *presets =
+        static_cast<const clap_plugin_preset_load_t *>(p->get_extension(p, CLAP_EXT_PRESET_LOAD));
+    const auto *state = static_cast<const clap_plugin_state_t *>(p->get_extension(p, CLAP_EXT_STATE));
+    assert(params && presets && state && params->count(p) == Count);
+    for (int i = 0; i < Count; ++i) {
+        double val = 0;
+        assert(params->get_value(p, i, &val) && val == bass[i]);
+        for (int j = spec(i).lo; j <= spec(i).hi; ++j) {
+            char s[48];
+            assert(params->value_to_text(p, i, j, s, sizeof(s)));
+            assert(params->text_to_value(p, i, s, &val) && val == j);
+        }
+    }
+    assert(!p->activate(p, NAN, 1, 64));
+    assert(p->activate(p, argc == 5 ? 48000 : 44100, 1, 4096) && p->start_processing(p));
+    if (argc >= 4) {
+        if (argc == 5) {
+            std::string scene = argv[3];
+            int blocks = std::atoi(argv[4]);
+            float l[128], r[128];
+            Events ev;
+            ev.list.reserve(32);
+            for (int b = 0; b < blocks; b++) {
+                ev.list.clear();
+                if (scene != "idle" && b % (scene == "steal" ? 4 : 32) == 0) {
+                    int voices = scene == "bass" ? 1 : 8;
+                    for (int k = 0; k < voices; ++k)
+                        ev.note(0, CLAP_EVENT_NOTE_ON, 42 + k, .9, voices == 1 ? -1 : b * 16 + k);
+                    if (scene == "steal")
+                        for (int k = 0; k < 8; ++k)
+                            ev.note(12, CLAP_EVENT_NOTE_ON, 51 + k, .8, b * 16 + k + 8);
+                }
+                if (scene == "edit")
+                    for (int j = 1; j <= 16; ++j)
+                        ev.param(j * 7, op(2, Level), 55 + (j + b) % 30);
+                block(ev, l, r, 128);
+            }
+        } else
+            bench();
+        p->stop_processing(p);
+        p->deactivate(p);
+        p->destroy(p);
+        entry->deinit();
+        dlclose(lib);
+        return 0;
+    }
+    assert(std::strcmp(p->desc->name, "hdslave Late Night") == 0);
+    std::string prefix = argv[2];
+    auto load = [&](int i) {
+        assert(presets->from_location(p, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, presetTable[i].key));
+    };
+    load(0);
+    bassResponse();
+    Events notes;
+    notes.note(7, CLAP_EVENT_NOTE_ON, 57, .9, 15);
+    notes.note(16000, CLAP_EVENT_NOTE_OFF, 57, 0, 15);
+    load(0);
+    auto reference = render(notes, 44100);
+    fprintf(stderr, "peak %f remaining %.9f at 39000, last %.10f\n", peak(reference), peak(reference, 39000),
+            peak(reference, 44099));
+    assert(peak(reference) > .15f && peak(reference, 39000) < 1e-6f && peak(reference, 43000) == 0);
+    for (int i = 0; i < 7; ++i)
+        assert(reference[i] == 0);
+    auto fp = std::fopen((prefix + ".txt").c_str(), "w");
+    assert(fp);
+    for (int i = 0; i < Presets; ++i) {
+        load(i);
+        auto s = render(notes, 44100);
+        assert(peak(s) > .01);
+        for (int n : {1, 37, 128, 4096}) {
+            load(i);
+            assert(render(notes, 44100, n) == s);
+        }
+        std::fprintf(fp, "%s %016llx\n", presetTable[i].key, (unsigned long long)hashAudio(s));
+    }
+    Events e;
+    for (int j = 0; j < 8; ++j)
+        e.note(0, CLAP_EVENT_NOTE_ON, 40 + j, .9, j);
+    for (int j = 0; j < 8; ++j)
+        e.note(12, CLAP_EVENT_NOTE_ON, 48 + j, .82, j + 8);
+    for (int i = 1; i <= 8; ++i) {
+        e.param(1000 * i, Algorithm, i);
+        e.param(1000 * i + 7, op(1, Wave), i);
+        e.param(1000 * i + 9, op(2, Level), i * 12);
+    }
+    e.note(9000, CLAP_EVENT_NOTE_CHOKE, -1, 0);
+    load(0);
+    auto stress = render(e, 10240);
+    assert(peak(stress, 9000) == 0 && peak(stress) > .1);
+    for (int n : {1, 37, 128, 4096}) {
+        load(0);
+        assert(stress == render(e, 10240, n));
+    }
+    std::fprintf(fp, "steal %016llx\n", (unsigned long long)hashAudio(stress));
+    std::fclose(fp);
+    load(0);
+    Events keys;
+    keys.note(0, CLAP_EVENT_NOTE_ON, 55, 1);
+    keys.note(0, CLAP_EVENT_NOTE_ON, 55, .7);
+    keys.note(4500, CLAP_EVENT_NOTE_ON, 55, .85);
+    keys.note(9000, CLAP_EVENT_NOTE_OFF, 55, 0);
+    assert(peak(render(keys, 42000), 40000) == 0);
+    keys.list.clear();
+    keys.midi(0, 144, 52, 97);
+    keys.midi(1, 176, 64, 127);
+    keys.midi(60, 128, 52, 0);
+    keys.midi(5000, 176, 121, 0);
+    auto sustain = render(keys, 36000);
+    assert(peak(sustain, 4500) > .05 && peak(sustain, 32000) == 0);
+    keys.midi(7000, 144, 58, 97);
+    for (int ch = 0; ch < 16; ++ch) {
+        keys.midi(7400, 176 + ch, 120, 0);
+        keys.midi(7400, 176 + ch, 123, 0);
+    }
+    assert(peak(render(keys, 8192), 7400) == 0);
+    // All notes off releases the envelope, even with no prior CC 120.
+    keys.list.clear();
+    keys.midi(0, 144, 52, 100);
+    keys.midi(5000, 176, 123, 0);
+    auto released = render(keys, 39000);
+    assert(peak(released, 5000) > .01 && peak(released, 36000) == 0);
+    keys.list.clear();
+    keys.midi(0, 144, 52, 100);
+    keys.midi(5000, 176, 120, 0);
+    assert(peak(render(keys, 8192), 5000) == 0);
+    // Loading on a running voice clears pedal, pitch, envelopes and smoothers together.
+    float left[64], right[64];
+    keys.list.clear();
+    keys.midi(0, 224, 1, 7);
+    keys.midi(0, 176, 64, 127);
+    keys.param(0, Volume, 1);
+    keys.note(0, CLAP_EVENT_NOTE_ON, 51, 1);
+    block(keys, left, right, 64);
+    load(0);
+    keys.list.clear();
+    keys.note(7, CLAP_EVENT_NOTE_ON, 57, .9, 15);
+    block(keys, left, right, 64);
+    assert(std::equal(left, left + 64, reference.begin()));
+    Stream st;
+    assert(state->save(p, &st.out));
+    assert(st.bytes.size() == 90 && std::memcmp(st.bytes.data(), "LNTG", 4) == 0);
+    p->stop_processing(p);
+    p->deactivate(p);
+    load(3);
+    assert(state->load(p, &st.in));
+    st.pos = 0;
+    st.bytes[0] ^= 1;
+    assert(!state->load(p, &st.in));
+    st.bytes[0] ^= 1;
+    st.pos = 0;
+    st.bytes.pop_back();
+    assert(!state->load(p, &st.in));
+    assert(p->activate(p, 44100, 1, 4096) && p->start_processing(p));
+    assert(render(notes, 44100) == reference);
+    Events demo;
+    constexpr int spacing = 66150; // 1.5 seconds, leaving room for a complete release.
+    for (int i = 0; i < 6; ++i) {
+        int k = i < 3 ? 60 : 48;
+        demo.note(i * spacing, CLAP_EVENT_NOTE_ON, k, (i % 3 == 0 ? 48 : i % 3 == 1 ? 96 : 127) / 127., i);
+        demo.note(i * spacing + 39200, CLAP_EVENT_NOTE_OFF, k, 0, i);
+    }
+    auto wav = render(demo, 6 * spacing);
+    for (int i = 1; i <= 6; ++i)
+        for (int j = i * spacing - 2205; j < i * spacing; ++j)
+            assert(wav[j] == 0);
+    assert(writeWav((prefix + ".wav").c_str(), wav, wav, 44100));
+#ifdef SP16
+    auto ui = static_cast<const sixteen_plugin_screen_t *>(p->get_extension(p, SIXTEEN_EXT_SCREEN));
+    assert(ui);
+    ui->on_open(p, 780, 285);
+    std::vector<uint32_t> pixels(784 * 285);
+    sixteen_screen_surface_t surface{sizeof(surface), 2, pixels.data(), 780, 285, 784, 0, 0};
+    sixteen_screen_rect_t rect{};
+    assert(ui->render(p, &surface, true, &rect, 1) == 1 && rect.width == 780 && rect.height == 285);
+    assert(writePng((prefix + ".png").c_str(), pixels.data(), 780, 285, 784));
+    assert(ui->render(p, &surface, false, &rect, 1) == 0);
+    const auto tone = pixels;
+    std::fill(pixels.begin(), pixels.end(), 0);
+    assert(ui->render(p, &surface, true, &rect, 1) == 1 && pixels == tone);
+    const auto *v1 = static_cast<const sixteen_plugin_screen_v1_t *>(p->get_extension(p, SIXTEEN_EXT_SCREEN_V1));
+    assert(v1);
+    // The routing diagram and the four mesh displays open the same operator pages.
+    for (int i = 0; i < 4; ++i) {
+        const int nodeX[] = {204, 131, 53, 53}, nodeY[] = {79, 79, 97, 62};
+        for (bool useNode : {true, false}) {
+            int x = useNode ? nodeX[i] : 312 + i * 132, y = useNode ? nodeY[i] : 79;
+            ui->touch(p, 0, x, y);
+            ui->touch(p, 2, x, y);
+            uint32_t ids[6]{};
+            char title[96]{};
+            assert(v1->knobs(p, ids, title));
+            for (int j = 0; j < 6; ++j)
+                assert(ids[j] == unsigned(op(i + 1) + j));
+            ui->touch(p, 0, 65, 260);
+            ui->touch(p, 2, 65, 260);
+        }
+    }
+    ui->touch(p, 0, 555, 260);
+    ui->touch(p, 2, 555, 260);
+    ui->touch(p, 0, 570, 80);
+    ui->touch(p, 2, 570, 80);
+    assert(ui->render(p, &surface, false, &rect, 1) == 1);
+    assert(writePng((prefix + "-env.png").c_str(), pixels.data(), 780, 285, 784));
+    sent.clear();
+    ui->touch(p, 0, 180, 201);
+    ui->touch(p, 1, 180, 159);
+    ui->touch(p, 2, 180, 159);
+    reject = true;
+    params->flush(p, nullptr, &output);
+    reject = false;
+    params->flush(p, nullptr, &output);
+    assert((sent == std::vector<int>{CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_VALUE,
+                                     CLAP_EVENT_PARAM_GESTURE_END}));
+    ui->selector_turn(p, 5);
+    load(0);
+    sent.clear();
+    params->flush(p, nullptr, &output);
+    assert(sent.empty());
+    ui->on_close(p);
+#elif defined(MPC)
+    auto ui = static_cast<const sample_screen_t *>(p->get_extension(p, SAMPLE_SCREEN_CLAP));
+    assert(ui);
+    std::vector<uint32_t> pixels(320 * 218);
+    sample_screen_frame_t frame{};
+    frame.pixels = pixels.data();
+    frame.width = frame.stride = 320;
+    frame.height = 218;
+    frame.redraw_all = 1;
+    assert(ui->draw(p, &frame));
+    assert(writePng((prefix + ".png").c_str(), pixels.data(), 320, 218, 320, 2));
+    frame.redraw_all = 0;
+    assert(!ui->draw(p, &frame));
+    const auto initial = pixels;
+    frame.pots[0] = 95;
+    assert(ui->draw(p, &frame) && pixels != initial);
+    const auto moved = pixels;
+    assert(!ui->draw(p, &frame));
+    frame.redraw_all = 1;
+    assert(ui->draw(p, &frame) && pixels == moved);
+    frame.redraw_all = 0;
+    frame.pots_live[0] = 1;
+    assert(ui->draw(p, &frame) && pixels != moved);
+    sample_screen_input_t wheel{0, 3, 0};
+    ui->input(p, &wheel);
+    uint32_t ids[3];
+    ui->controls(p, ids);
+    assert(ids[0] == 3);
+#endif
+    p->stop_processing(p);
+    p->deactivate(p);
+    for (int hz : {8000, 48000, 96000, 192000}) {
+        assert(p->activate(p, hz, 1, 4096) && p->start_processing(p));
+        load(0);
+        assert(peak(render(notes, 20000)) > .1);
+        p->stop_processing(p);
+        p->deactivate(p);
+    }
+    p->destroy(p);
+    entry->deinit();
+    dlclose(lib);
+    puts("PASS presets, block sizes, note IDs, MIDI, state, sample rates, stealing and output");
+}
