@@ -2,7 +2,9 @@
 
 An eight-voice, four-operator FM instrument for DriftOS on the SP-16, MPC Sample with hdslaveOS, and macOS and Windows hosts. It starts on **1991 Bass**. Play a low note softly, strike it hard, then hold it. The bright edge should give way to a round fundamental.
 
-![1991 Bass on the DriftOS Classic Play page with six encoder assignments](docs/sp16-play.webp)
+**Window Seat** · Unmute the one-minute demo to hear 1991 Bass at velocities 34 and 65. Late Night FM plays every part, including the drums.
+
+https://github.com/user-attachments/assets/da856baa-5a00-4021-b752-670583672748
 
 **[Download 0.2.4](https://github.com/hdslave/LateNightFM/releases/tag/v0.2.4)**  ·  [SP-16](https://github.com/hdslave/LateNightFM/releases/download/v0.2.4/LateNightFM-0.2.4-SP-16.zip)  ·  [MPC Sample](https://github.com/hdslave/LateNightFM/releases/download/v0.2.4/LateNightFM-0.2.4-MPC-Sample.zip)  ·  [macOS universal](https://github.com/hdslave/LateNightFM/releases/download/v0.2.4/LateNightFM-0.2.4-macOS-universal.zip)  ·  [Windows x64](https://github.com/hdslave/LateNightFM/releases/download/v0.2.4/LateNightFM-0.2.4-Windows-x64.zip)  ·  [SHA-256](https://github.com/hdslave/LateNightFM/releases/download/v0.2.4/SHA256SUMS.txt)
 
@@ -47,6 +49,8 @@ The panel has an olive patch display, amber selection lights, a routing diagram 
 Selecting a sound replaces the current edits and stops ringing voices. Save the project or a host preset first if you want to keep changes.
 
 ### DriftOS on SP-16
+
+![1991 Bass on the DriftOS Classic Play page with six encoder assignments](docs/sp16-play.webp)
 
 Choose a sound from the DriftOS preset strip. The host shows the six parameter names and values under the diagrams. Each page assigns a new set to the encoders. You can also drag a diagram up or right to increase its value and down or left to decrease it. The first movement locks the direction and the control.
 
