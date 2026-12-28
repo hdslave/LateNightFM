@@ -12,25 +12,25 @@
 #include "sample_screen.h"
 #elif defined(DESKTOP)
 #include "desktop.h"
-#ifdef LATENIGHT_VST3_INPUT
+#ifdef LATENIGHTFM_VST3_INPUT
 #include "vst3_input.h"
 #endif
 #endif
 
-namespace latenight {
+namespace latenightfm {
 using Plugin = const clap_plugin_t *;
 using Input = const clap_input_events_t *;
 using Output = const clap_output_events_t *;
 static const char *features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER,
                                  CLAP_PLUGIN_FEATURE_STEREO, nullptr};
 const clap_plugin_descriptor_t descriptor = {CLAP_VERSION,
-                                             "com.hdslave.latenight",
-                                             "hdslave Late Night",
+                                             "com.hdslave.latenightfm",
+                                             "hdslave Late Night FM",
                                              "hdslave",
                                              "https://github.com/hdslave",
                                              "",
                                              "",
-                                             LATENIGHT_VERSION,
+                                             LATENIGHTFM_VERSION,
                                              "Eight-voice four-operator FM tone generator",
                                              features};
 static_assert(std::atomic<int>::is_always_lock_free);
@@ -191,7 +191,7 @@ struct Instance {
                          tr.song_pos_beats / double(CLAP_BEATTIME_FACTOR), time);
     }
     void event(const clap_event_header_t *h, uint64_t frameStart) {
-#ifdef LATENIGHT_VST3_INPUT
+#ifdef LATENIGHTFM_VST3_INPUT
         Vst3ExpandedEvent decoded;
         if (h && h->space_id == vst3InputSpace)
             h = decoded.decode(h);
@@ -371,12 +371,13 @@ static bool selectPreset(Plugin p, uint32_t kind, const char *location, const ch
         hp->on_error(s.host, kind, location, key, 0, "Unknown preset");
     return false;
 }
-static constexpr uint8_t stateTag[] = {'L', 'N', 'T', 'G'};
+static constexpr uint8_t stateVersion = 2;
+static constexpr uint8_t stateTag[] = {'L', 'N', 'F', 'M'};
 static bool save(Plugin p, const clap_ostream_t *stream) {
     auto &s = of(p);
     uint8_t data[6 + Count];
     std::memcpy(data, stateTag, sizeof(stateTag));
-    data[4] = 2;
+    data[4] = stateVersion;
     data[5] = uint8_t(s.preset.load());
     for (int i = 0; i < Count; ++i)
         data[6 + i] = uint8_t(s.get(i) + 112);
@@ -400,20 +401,16 @@ static bool restore(Plugin p, const clap_istream_t *stream) {
         }
         return true;
     };
-    if (!readTo(6) || std::memcmp(data, stateTag, 4) || (data[4] != 1 && data[4] != 2) || data[5] >= Presets)
+    if (!readTo(6) || std::memcmp(data, stateTag, sizeof(stateTag)) || data[4] != stateVersion ||
+        data[5] >= Presets || !readTo(sizeof(data)))
         return false;
-    int count = data[4] == 1 ? Original : Count;
-    if (!readTo(6 + count))
-        return false;
-    Patch fresh = presetTable[data[5]].data;
-    for (int i = 0; i < count; ++i) {
+    Patch fresh;
+    for (int i = 0; i < Count; ++i) {
         int v = data[6 + i] - 112;
         if (v < spec(i).lo || v > spec(i).hi)
             return false;
         fresh[i] = v;
     }
-    if (data[4] == 1)
-        fresh = withVariation(fresh);
     of(p).load(fresh, data[5]);
     return true;
 }
@@ -619,7 +616,7 @@ const clap_plugin_factory_t factory = {
     [](const clap_plugin_factory_t *, uint32_t index) { return index ? nullptr : &descriptor; }, create};
 // Preset discovery: one provider, one location inside the plug-in, the presets of presets.h.
 const clap_preset_discovery_provider_descriptor presetProviderDescriptor{
-    CLAP_VERSION, "com.hdslave.latenight.presets", "hdslave Late Night presets", "hdslave"};
+    CLAP_VERSION, "com.hdslave.latenightfm.presets", "hdslave Late Night FM presets", "hdslave"};
 
 bool providerInit(const clap_preset_discovery_provider *provider) {
     const auto *indexer = static_cast<const clap_preset_discovery_indexer *>(provider->provider_data);
@@ -686,7 +683,7 @@ const void *entryFactory(const char *id) {
         return &presetFactory;
     return nullptr;
 }
-} // namespace latenight
+} // namespace latenightfm
 
-extern "C" CLAP_EXPORT const clap_plugin_entry clap_entry{CLAP_VERSION, latenight::entryInit,
-                                                          latenight::entryDeinit, latenight::entryFactory};
+extern "C" CLAP_EXPORT const clap_plugin_entry clap_entry{CLAP_VERSION, latenightfm::entryInit,
+                                                          latenightfm::entryDeinit, latenightfm::entryFactory};

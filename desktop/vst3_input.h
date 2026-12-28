@@ -4,7 +4,7 @@
 
 #include <clap/clap.h>
 
-namespace latenight
+namespace latenightfm
 {
 inline constexpr uint16_t vst3InputSpace = UINT16_MAX;
 

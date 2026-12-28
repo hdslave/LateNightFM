@@ -3,11 +3,11 @@
 #include <windows.h>
 #include <windowsx.h>
 #include "desktop.h"
-namespace latenight {
-#ifdef LATENIGHT_VST3
-static const wchar_t *title = L"HdslaveLateNightVST3";
+namespace latenightfm {
+#ifdef LATENIGHTFM_VST3
+static const wchar_t *title = L"HdslaveLateNightFMVST3";
 #else
-static const wchar_t *title = L"HdslaveLateNightCLAP";
+static const wchar_t *title = L"HdslaveLateNightFMCLAP";
 #endif
 static LRESULT CALLBACK procedure(HWND win, UINT msg, WPARAM w, LPARAM l) {
     Desktop *d = reinterpret_cast<Desktop *>(GetWindowLongPtrW(win, GWLP_USERDATA));
@@ -92,4 +92,4 @@ bool Desktop::show(bool on) {
     ShowWindow((HWND)native, on ? SW_SHOWNA : SW_HIDE);
     return true;
 }
-} // namespace latenight
+} // namespace latenightfm

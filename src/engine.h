@@ -2,7 +2,7 @@
 #include "params.h"
 #include <cstdint>
 
-namespace latenight {
+namespace latenightfm {
 // One sample per 64 master clocks. Keep the two-sample feedback path independent of the host rate.
 constexpr double chipRate = 3579545.0 / 64;
 constexpr int tick = 16;
@@ -761,4 +761,4 @@ struct Engine {
         return y;
     }
 };
-} // namespace latenight
+} // namespace latenightfm

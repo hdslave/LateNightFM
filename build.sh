@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 context=${DOCKER_CONTEXT:-colima}
-image=${LATENIGHT_IMAGE:-melodee-builder}
+image=${LATENIGHTFM_IMAGE:-melodee-builder}
 case " $* " in *" sp16"*) image=sp16-toolchain:gcc11-egl;; esac
 hook="${SP16_JOB_HOOK:-$HOME/Library/Application Support/hdslave-development/test-job.sh}"
 if [ -r "$hook" ]; then

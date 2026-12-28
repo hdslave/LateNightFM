@@ -5,8 +5,8 @@
 #include <cstdio>
 #include <cstring>
 
-#define LATENIGHT_VERSION "0.2.0"
-namespace latenight {
+#define LATENIGHTFM_VERSION "0.2.1"
+namespace latenightfm {
 enum Global {
     Algorithm,
     Feedback,
@@ -250,4 +250,4 @@ inline const char *variationName(int i) {
 constexpr int carriers(int a) {
     return a == 8 ? 15 : a >= 6 ? 7 : a == 5 ? 5 : 1;
 }
-} // namespace latenight
+} // namespace latenightfm

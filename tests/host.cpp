@@ -20,7 +20,7 @@
 #elif defined(MPC)
 #include "sample_screen.h"
 #endif
-using namespace latenight;
+using namespace latenightfm;
 using Stereo = std::vector<float>;
 struct Events {
     struct Any {
@@ -358,12 +358,15 @@ int main(int argc, char **argv) {
     auto f = static_cast<const clap_plugin_factory_t *>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
     assert(f && f->get_plugin_count(f) == 1);
     const auto *descriptor = f->get_plugin_descriptor(f, 0);
-    assert(descriptor && std::strcmp(descriptor->id, "com.hdslave.latenight") == 0);
+    assert(descriptor && std::strcmp(descriptor->id, "com.hdslave.latenightfm") == 0);
     const auto *discovery = static_cast<const clap_preset_discovery_factory_t *>(
         entry->get_factory(CLAP_PRESET_DISCOVERY_FACTORY_ID));
     assert(discovery && discovery->count(discovery) == 1);
     const auto *provider = discovery->get_descriptor(discovery, 0);
-    assert(provider && std::strcmp(provider->id, "com.hdslave.latenight.presets") == 0);
+    assert(provider && std::strcmp(provider->id, "com.hdslave.latenightfm.presets") == 0);
+    assert(std::strcmp(provider->name, "hdslave Late Night FM presets") == 0);
+    assert(std::strcmp(descriptor->version, LATENIGHTFM_VERSION) == 0);
+    assert(!f->create_plugin(f, &host, provider->id));
     p = f->create_plugin(f, &host, descriptor->id);
     assert(p && p->init(p));
     const auto *params = static_cast<const clap_plugin_params_t *>(p->get_extension(p, CLAP_EXT_PARAMS));
@@ -413,7 +416,7 @@ int main(int argc, char **argv) {
         dlclose(lib);
         return 0;
     }
-    assert(std::strcmp(p->desc->name, "hdslave Late Night") == 0);
+    assert(std::strcmp(p->desc->name, "hdslave Late Night FM") == 0);
     std::string prefix = argv[2];
     auto load = [&](int i) {
         assert(presets->from_location(p, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, presetTable[i].key));
@@ -510,7 +513,7 @@ int main(int argc, char **argv) {
     assert(std::equal(left, left + 64, reference.begin()));
     Stream st;
     assert(state->save(p, &st.out));
-    assert(st.bytes.size() == 6 + Count && st.bytes[4] == 2 && std::memcmp(st.bytes.data(), "LNTG", 4) == 0);
+    assert(st.bytes.size() == 6 + Count && st.bytes[4] == 2 && std::memcmp(st.bytes.data(), "LNFM", 4) == 0);
     p->stop_processing(p);
     p->deactivate(p);
     load(3);

@@ -64,7 +64,7 @@ template <typename Base> struct HostInterface : Base {
 struct Host : HostInterface<IHostApplication> {
     Host() : HostInterface(IHostApplication_iid) {}
     tresult PLUGIN_API getName(String128 name) override {
-        const char16_t label[] = u"LateNight VST3 test";
+        const char16_t label[] = u"LateNightFM VST3 test";
         std::copy(std::begin(label), std::end(label), name);
         return kResultOk;
     }
@@ -211,7 +211,7 @@ struct VstSynth {
     explicit VstSynth(bool activate = true) {
         PClassInfo info{};
         CHECK(vstFactory->countClasses() == 1 && vstFactory->getClassInfo(0, &info) == kResultOk);
-        CHECK(std::strstr(info.name, "Late Night"));
+        CHECK(std::strcmp(info.name, "hdslave Late Night FM") == 0);
         CHECK(std::strcmp(info.category, kVstAudioEffectClass) == 0);
         CHECK(vstFactory->createInstance(info.cid, IComponent_iid, reinterpret_cast<void **>(&component)) ==
                   kResultOk &&
@@ -313,7 +313,7 @@ int main(int argc, char **argv) {
                      [](const clap_host_t *) {},
                      [](const clap_host_t *) {}};
     auto f = static_cast<const clap_plugin_factory_t *>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
-    auto p = f->create_plugin(f, &host, "com.hdslave.latenight");
+    auto p = f->create_plugin(f, &host, "com.hdslave.latenightfm");
     CHECK(p && p->init(p) && p->activate(p, rate, 1, 4096) && p->start_processing(p));
     auto params = static_cast<const clap_plugin_params_t *>(p->get_extension(p, CLAP_EXT_PARAMS));
     auto gui = static_cast<const clap_plugin_gui_t *>(p->get_extension(p, CLAP_EXT_GUI));

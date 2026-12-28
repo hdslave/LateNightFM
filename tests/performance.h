@@ -188,12 +188,12 @@ static void testPerformance(const clap_plugin_preset_load_t *presets, const clap
     };
     auto steady = timeline(false, false);
     assert(steady == timeline(true, false) && steady != timeline(true, true));
-    // Explicit v1 bytes exercise short reads and migration without a v2 round trip.
-    Stream old;
-    old.bytes = {'L', 'N', 'T', 'G', 1, 0};
-    for (int i = 0; i < Original; i++)
-        old.bytes.push_back(uint8_t(bass[i] + 112));
-    assert(state->load(p, &old.in));
+    // Exercise short reads and reject unknown formats without disturbing the current sound.
+    factory();
+    Stream invalid;
+    assert(state->save(p, &invalid.out));
+    invalid.bytes[4] = 1;
+    assert(!state->load(p, &invalid.in));
     assert(render(base, 12288) == ref);
     Events edits;
     for (int i = Original; i < Count; i++)
@@ -210,5 +210,5 @@ static void testPerformance(const clap_plugin_preset_load_t *presets, const clap
     saved.pos = 0;
     saved.bytes.back() = 255;
     assert(!state->load(p, &saved.in));
-    puts("PASS pressure, wheel, macros, note stack, pitch, glide, synced LFO, morph and v1 migration");
+    puts("PASS pressure, wheel, macros, note stack, pitch, glide, synced LFO, morph and state isolation");
 }

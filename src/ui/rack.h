@@ -82,7 +82,7 @@ struct Canvas {
         }
     }
     // Faceplate lettering has proportional spacing. The LCD uses the fixed-pitch font.
-    void engrave(int cx, int y, const char *title, Color ink, bool logo = false) const {
+    void engrave(int cx, int y, const char *title, Color ink, bool logo = false, int gap = 1) const {
         auto glyph = [](char c) -> const Stamp & {
             if (c >= 'a' && c <= 'z')
                 c -= 32;
@@ -90,20 +90,17 @@ struct Canvas {
         };
         int width = 0;
         for (auto s = title; *s; ++s)
-            width += glyph(*s).width + 1;
-        int zoom = logo ? 14 : 10;
-        int x = cx - width * zoom / 20;
+            width += glyph(*s).width + gap;
+        int x = cx - width / 2;
         for (int offset = 0; *title; ++title) {
             const auto &g = glyph(*title);
-            int dx = (g.width * zoom + 9) / 10;
             for (int j = 0; j < (logo ? 16 : 12); ++j) {
                 auto &row = g.rows[logo ? j * 3 / 4 : j];
-                for (int i = 0; i < dx; ++i) {
-                    int col = i * 10 / zoom;
+                for (int col = 0; col < g.width; ++col) {
                     unsigned a = (row[col / 2] >> (col % 2 ? 0 : 4)) & 15;
                     if (!a)
                         continue;
-                    int u = x + (offset * zoom) / 10 + i + (logo ? (15 - j) / 4 : 0);
+                    int u = x + offset + col + (logo ? (15 - j) / 4 : 0);
                     if (w == W && h == H) {
                         dot(u, y + j, ink, a * 17);
                         if (logo)
@@ -112,10 +109,10 @@ struct Canvas {
                         box(u, y + j, logo ? 2 : 1, 1, ink);
                 }
             }
-            offset += g.width + 1;
+            offset += g.width + gap;
         }
     }
-    void nameplate(int x, int y) const { engrave(x + 58, y, "LATE NIGHT", silk, true); }
+    void nameplate(int x, int y) const { engrave(x + 58, y, "LATE NIGHT FM", silk, true); }
     void recess(int x, int y, int dx, int dy, Color fill = glass) const {
         box(x, y, dx, dy, shadow);
         box(x, y + dy - 1, dx, 1, rim);

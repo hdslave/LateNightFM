@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package locally built Late Night editions. No staging or network access."""
+"""Package locally built Late Night FM editions. No staging or network access."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -8,27 +8,27 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD, DIST = ROOT / "build", ROOT / "dist"
-VERSION = re.search(r'#define LATENIGHT_VERSION "([^"]+)"', (ROOT / "src/params.h").read_text())[1]
+VERSION = re.search(r'#define LATENIGHTFM_VERSION "([^"]+)"', (ROOT / "src/params.h").read_text())[1]
 TARGETS = {"sp16": "SP-16", "mpc": "MPC-Sample", "mac": "macOS-universal", "win": "Windows-x64"}
 
 
 def payload(target):
     if target == "sp16":
-        return [(BUILD / "LateNight-sp16.clap", "LateNight.clap")]
+        return [(BUILD / "LateNightFM-sp16.clap", "LateNightFM.clap")]
     if target == "mpc":
-        return [(BUILD / "LateNight.clap", "Melodee/Plugins/hdslave/hdslave Late Night.clap")]
+        return [(BUILD / "LateNightFM.clap", "Melodee/Plugins/hdslave/hdslave Late Night FM.clap")]
     items = []
     for fmt in ("clap", "vst3"):
-        name = "LateNight." + fmt
+        name = "LateNightFM." + fmt
         base = BUILD / target / fmt
         item = base / name
         binary = item
         if target == "mac":
-            binary = item / "Contents/MacOS/LateNight"
+            binary = item / "Contents/MacOS/LateNightFM"
             if not (item / "Contents/_CodeSignature/CodeResources").is_file():
                 raise ValueError(f"Sign the macOS bundle before packaging {item}")
         elif fmt == "vst3":
-            binary = item / "Contents/x86_64-win/LateNight.vst3"
+            binary = item / "Contents/x86_64-win/LateNightFM.vst3"
         if not binary.is_file():
             raise FileNotFoundError(binary)
         for f in sorted(item.rglob("*")) if item.is_dir() else [item]:
@@ -43,8 +43,8 @@ def package(target):
               ROOT / "docs/performance.md", *sorted((ROOT / "docs").glob("*.webp")), *sorted((ROOT / "licenses").rglob("*.txt"))]:
         if "windows" in f.parts and target != "win":
             continue
-        items.append((f, "LateNight/" + f.relative_to(ROOT).as_posix()))
-    path = DIST / f"LateNight-{VERSION}-{TARGETS[target]}.zip"
+        items.append((f, "LateNightFM/" + f.relative_to(ROOT).as_posix()))
+    path = DIST / f"LateNightFM-{VERSION}-{TARGETS[target]}.zip"
     tmp = path.with_suffix(".partial")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for source, name in items:

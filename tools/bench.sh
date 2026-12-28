@@ -3,11 +3,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" != --inside ]; then
-    LATENIGHT_IMAGE=melodee-profiler exec ./build.sh bench
+    LATENIGHTFM_IMAGE=melodee-profiler exec ./build.sh bench
 fi
 count() {
     valgrind --tool=callgrind --callgrind-out-file=/dev/null --log-file="build/callgrind-$1-$2.log" \
-        build/host build/LateNight.clap bench "$1" "$2"
+        build/host build/LateNightFM.clap bench "$1" "$2"
     awk '/I +refs:/ { gsub(/,/, "", $NF); print $NF; ok=1 } END { if (!ok) exit 1 }' "build/callgrind-$1-$2.log"
 }
 for scene in idle bass eight steal edit; do

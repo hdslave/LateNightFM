@@ -316,9 +316,10 @@ static void tab(const Canvas &g, int x, int y, int w, const char *name, bool sel
 }
 static void header(const Canvas &g, int page) {
     g.box(0, 0, 780, 285, 0);
-    g.engrave(56, 6, "LATE NIGHT", paper);
-    g.box(8, 23, 39, 2, mint);
-    g.box(49, 23, 56, 2, gold);
+    // Keep the wordmark inside the first encoder column at native glyph size.
+    g.engrave(56, 6, "LATE NIGHT FM", paper, false, 0);
+    g.box(3, 23, 82, 2, mint);
+    g.box(87, 23, 22, 2, gold);
     const char *names[] = {"PLAY", "TONE", "OPERATOR", "VOICE", "MOTION"};
     for (int j = 1; j <= 5; j++)
         tab(g, edges[j] + 3, 0, edges[j + 1] - edges[j] - (j == 5 ? 3 : 6), names[j - 1], j == section(page),

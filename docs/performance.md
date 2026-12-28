@@ -1,4 +1,4 @@
-# Playing Late Night
+# Playing Late Night FM
 
 Start on **1991 Bass**. On the SP-16, **Play** opens first. The six DriftOS knobs below the diagrams follow the table from left to right. Press the selector to switch between Play and your last edit page. On desktop, click **Play** in the top strip. On MPC Sample, use −/+ to reach Play, then turn the wheel to move between its two banks. All six controls can be automated. Selecting a factory patch restores its original settings and stops any ringing voices.
 

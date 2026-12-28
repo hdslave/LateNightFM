@@ -1,4 +1,4 @@
-# hdslave Late Night 0.2.0
+# hdslave Late Night FM 0.2.1
 
 An eight-voice, four-operator FM instrument for DriftOS on the SP-16, MPC Sample with hdslaveOS, and macOS and Windows hosts. It starts on **1991 Bass**. Play a low note softly, strike it hard, then hold it. The bright edge should give way to a round fundamental.
 
@@ -6,21 +6,23 @@ An eight-voice, four-operator FM instrument for DriftOS on the SP-16, MPC Sample
 
 This is a local test build. It has not yet run on the SP-16 or MPC hardware. The desktop editions use the same engine and expose both CLAP and VST3.
 
+### Changes in 0.2.1
+
+Hosts register **hdslave Late Night FM** as a separate instrument. Rescan the plug-in folder and add a fresh instance. Keep your previous build for projects and user presets saved with it. The default patch, eight factory sounds and 126 control assignments are unchanged.
+
+The CLAP ID is `com.hdslave.latenightfm` and the factory preset provider is `com.hdslave.latenightfm.presets`. The VST3 class and desktop bundles have their own new IDs. Saved sounds use the `LNFM` tag and the full version 2 layout.
+
 ### Changes in 0.2.0
 
 On the SP-16, start on **Play**. The six knobs in DriftOS control **Body**, **Bite**, **Decay**, **Touch**, **Pressure** and **Glide** from left to right. Turn a knob and the diagram above it changes. Try **Pressure +12** for brighter accents. Set **Glide to 52 ms**, tap **Voice** and choose **Legato** to connect overlapping notes. The new [performance guide](docs/performance.md) covers playing, modulation and morphing.
 
-1991 Bass still opens in eight-voice Poly. All eight factory sounds start with the new offsets and modulation depths at zero. Existing automation IDs 0–83 and factory keys are unchanged. The instrument reads version 1 LNTG sounds from 0.1.3 and 0.1.4. Save a copy if you still need the older plug-in to open a project. The new controls require version 2 states.
+1991 Bass still opens in eight-voice Poly. All eight factory sounds start with the new offsets and modulation depths at zero. Existing automation IDs 0–83 and factory keys are unchanged.
 
 ### Changes in 0.1.4
 
 A burst of more than eight notes now keeps the newest eight. Quiet retriggers on adjacent frames work at high sample rates, and CLAP per-note tuning takes effect before the next internal sample. A live panel edit survives a simultaneous host update. Automation resumes when the gesture closes.
 
 The engine now looks up signed operator amplitudes and recalculates only the operators affected by an edit. The default patch, eight factory sounds, panel, parameter IDs and saved sounds from 0.1.3 are unchanged.
-
-### Changes in 0.1.3
-
-Hosts register Late Night as a new instrument. The CLAP ID is `com.hdslave.latenight`, and the preset provider is `com.hdslave.latenight.presets`. The VST3 class, macOS bundles and saved sounds also have new identifiers. Rescan your host and add a fresh instance. Projects and saved states from the earlier prototypes do not transfer.
 
 ### Changes in 0.1.2
 
@@ -40,7 +42,7 @@ Choose a sound from the DriftOS preset strip. The host shows the six parameter n
 
 - Tap **Tone** to see the algorithm. Tap a numbered node to open that operator’s Pitch page. Tap **Operator** to switch operators while keeping Pitch, Env or Touch selected.
 - Tap **Motion** for **LFO**, **Sync** and **B1–B4**. The Sync page includes Morph and its destination. Tap a list item to select it. Tap a waveform to cycle through shapes.
-- Turn the selector to browse pages. Press it to jump between Play and your last edit page. Tap the Late Night logo to return to Play. Operator and Motion remember their last subpage while the plug-in is open.
+- Turn the selector to browse pages. Press it to jump between Play and your last edit page. Tap the Late Night FM logo to return to Play. Operator and Motion remember their last subpage while the plug-in is open.
 
 ![OP3 envelope and the six DriftOS controls](docs/sp16-operator.webp)
 
@@ -120,8 +122,8 @@ The tests measure the attack across three velocities and the level drop at five 
 
 | Target | File and location |
 | --- | --- |
-| DriftOS on SP-16 | Use the ARMv7 build as `Plugins/LateNight.clap` on the DriftOS stick. Select hdslave Late Night on a plug-in instrument track. |
-| MPC Sample with hdslaveOS | Use the AArch64 MPC build as `Melodee/Plugins/hdslave/hdslave Late Night.clap` on the card. |
+| DriftOS on SP-16 | Use the ARMv7 build as `Plugins/LateNightFM.clap` on the DriftOS stick. Select hdslave Late Night FM on a plug-in instrument track. |
+| MPC Sample with hdslaveOS | Use the AArch64 MPC build as `Melodee/Plugins/hdslave/hdslave Late Night FM.clap` on the card. |
 | macOS 11+ | Copy the complete universal bundles into `~/Library/Audio/Plug-Ins/CLAP/` or `~/Library/Audio/Plug-Ins/VST3/`. Local test builds are ad hoc signed. |
 | Windows x64 | Put the CLAP file in `%COMMONPROGRAMFILES%\\CLAP` or the complete VST3 directory in `%COMMONPROGRAMFILES%\\VST3`. |
 
@@ -137,21 +139,21 @@ The SP-16 toolchain image provides the ARM compiler, sysroot, glibc checker and 
 tools/bench.sh
 ```
 
-The hardware builds write build/LateNight-sp16.clap and build/LateNight.clap. Tests also produce WAVs, panel captures and fingerprints. Each demo plays MIDI keys 60 and 48 at velocities 48, 96 and 127, with complete releases. The headless integration script tools/driftos-test.sh runs in a DriftOS host container with the project at /work and a matching headless build mounted at /drift.
+The hardware builds write build/LateNightFM-sp16.clap and build/LateNightFM.clap. Tests also produce WAVs, panel captures and fingerprints. Each demo plays MIDI keys 60 and 48 at velocities 48, 96 and 127, with complete releases. The headless integration script tools/driftos-test.sh runs in a DriftOS host container with the project at /work and a matching headless build mounted at /drift.
 
-For desktop builds use CMake 3.27+, Ninja and an Apple or MinGW-w64 compiler. The VST3 bridge fetches pinned sources on the first build. Use `-DLATENIGHT_BUILD_VST3=OFF` for a CLAP-only build.
+For desktop builds use CMake 3.27+, Ninja and an Apple or MinGW-w64 compiler. The VST3 bridge fetches pinned sources on the first build. Use `-DLATENIGHTFM_BUILD_VST3=OFF` for a CLAP-only build.
 
 ```sh
 cmake -S . -B build/mac -G Ninja -DCMAKE_BUILD_TYPE=Release \
     '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-cmake --build build/mac --target LateNight LateNightVST3 format-test
-build/mac/format-test "$PWD/build/mac/clap/LateNight.clap" "$PWD/build/mac/vst3/LateNight.vst3"
+cmake --build build/mac --target LateNightFM LateNightFMVST3 format-test
+build/mac/format-test "$PWD/build/mac/clap/LateNightFM.clap" "$PWD/build/mac/vst3/LateNightFM.vst3"
 
 cmake -S . -B build/win -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-x64.cmake -DCMAKE_MODULE_LINKER_FLAGS=-static
-cmake --build build/win --target LateNight LateNightVST3 format-test
+cmake --build build/win --target LateNightFM LateNightFMVST3 format-test
 ```
 
-After signing both macOS bundles, run `python3 -B tools/package.py` to build and check all four local ZIPs. For one edition use `--target sp16`, `mpc`, `mac` or `win`. The SP-16 archive opens with LateNight.clap at its root. Copy that file into Plugins.
+After signing both macOS bundles, run `python3 -B tools/package.py` to build and check all four local ZIPs. For one edition use `--target sp16`, `mpc`, `mac` or `win`. The SP-16 archive opens with LateNightFM.clap at its root. Copy that file into Plugins.
 
 See the [license](LICENSE.txt) and [third-party notices](THIRD_PARTY.md).

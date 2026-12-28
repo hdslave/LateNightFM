@@ -1,4 +1,4 @@
-// Included in namespace latenight. Only the editor thread paints or routes gestures.
+// Included in namespace latenightfm. Only the editor thread paints or routes gestures.
 #include "ui/rack.h"
 static void choosePage(Instance &s, int page) {
     s.page = std::clamp(page, 0, Pages - 1);

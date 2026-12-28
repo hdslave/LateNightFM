@@ -9,7 +9,7 @@
 #include <cstring>
 #include <memory>
 
-namespace latenight
+namespace latenightfm
 {
 template <typename FullEvent>
 class Vst3EventBuffer

@@ -16,14 +16,14 @@ int main() {
     using namespace plugin::clap;
     DsoRegistry reg;
     auto made =
-        Instance::create(reg, "/work/build/LateNight-preview.clap", "com.hdslave.latenight", Role::Instrument);
+        Instance::create(reg, "/work/build/LateNightFM-preview.clap", "com.hdslave.latenightfm", Role::Instrument);
     assert(made);
     auto &i = *made.value();
     assert(i.activate(44100.0));
     PluginScreen screen(i);
     RemoteControls rc(i);
     assert(screen.open() && screen.version() == 2);
-    assert(rc.pageCount() == latenight::Pages && i.canLoadPresets());
+    assert(rc.pageCount() == latenightfm::Pages && i.canLoadPresets());
     engine::BlockContext ctx{};
     ctx.playing = true;
     ctx.bpm = 130;
@@ -56,7 +56,7 @@ int main() {
     i.idle(400);
     rc.idle(400);
     assert(peak > .05);
-    assert(rc.pageIndex() == latenight::PlayPage);
+    assert(rc.pageIndex() == latenightfm::PlayPage);
     assert(!screen.frame(400).empty());
     assert(writePng("build/driftos.png", screen.pixels(), screen.width(), screen.height(), screen.stride()));
     // Exercise pressure through DriftOS's mixed CLAP note and MIDI controller path.
@@ -101,18 +101,18 @@ int main() {
         return audio;
     };
     auto dropped = i.droppedEvents();
-    assert(i.setValue(latenight::Pressure, 12));
+    assert(i.setValue(latenightfm::Pressure, 12));
     block();
     auto keyed = squeeze(NoteKind::PolyPressure, 48);
     auto channel = squeeze(NoteKind::Pressure, 48);
     auto other = squeeze(NoteKind::PolyPressure, 51);
     assert(keyed == channel && keyed != other);
-    assert(i.setValue(latenight::Pressure, 0));
+    assert(i.setValue(latenightfm::Pressure, 0));
     block();
     assert(squeeze(NoteKind::Pressure, 48) == other);
     assert(i.droppedEvents() == dropped);
     std::puts("PASS DriftOS pressure, key selection, neutral depth and event delivery");
-    for (int page = 0; page < latenight::Pages; ++page) {
+    for (int page = 0; page < latenightfm::Pages; ++page) {
         int now = 500 + 100 * page;
         auto tap = [&](int x, int y) {
             assert(screen.touch(0, x, y));
@@ -120,7 +120,7 @@ int main() {
         };
         if (page == 0)
             tap(320, 14);
-        else if (page == latenight::PlayPage)
+        else if (page == latenightfm::PlayPage)
             tap(180, 14);
         else if (page == 15)
             tap(590, 14);
@@ -153,7 +153,7 @@ int main() {
     block(1);
     for (int b = 0; b < 6000; ++b) {
         if (!(b % 19))
-            assert(i.setValue(latenight::op(2), 55 + b % 40));
+            assert(i.setValue(latenightfm::op(2), 55 + b % 40));
         block(b % 32 == 0 ? 8 : 0);
         if (!(b % 24)) {
             i.idle(2900 + b * 2);

@@ -1,6 +1,6 @@
 #pragma once
 
-namespace latenight
+namespace latenightfm
 {
 constexpr bool supportsSampleRate(double rate)
 {

@@ -1,7 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #include "desktop.h"
-using latenight::Desktop;
-@interface LATENIGHT_VIEW : NSView {
+using latenightfm::Desktop;
+@interface LATENIGHTFM_VIEW : NSView {
   @public
     Desktop *panel;
     NSTimer *timer;
@@ -9,7 +9,7 @@ using latenight::Desktop;
 - (void)updateImage:(NSTimer *)sender;
 - (void)setRunning:(BOOL)on;
 @end
-@implementation LATENIGHT_VIEW
+@implementation LATENIGHTFM_VIEW
 - (BOOL)isOpaque {
     return YES;
 }
@@ -65,11 +65,11 @@ using latenight::Desktop;
     [self send:e phase:2];
 }
 @end
-namespace latenight {
+namespace latenightfm {
 bool Desktop::attach(void *parent) {
     if (!parent || native)
         return false;
-    auto *v = [[LATENIGHT_VIEW alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+    auto *v = [[LATENIGHTFM_VIEW alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
     if (!v)
         return false;
     v->panel = this;
@@ -80,7 +80,7 @@ bool Desktop::attach(void *parent) {
 void Desktop::remove() {
     if (!native)
         return;
-    auto *v = (LATENIGHT_VIEW *)native;
+    auto *v = (LATENIGHTFM_VIEW *)native;
     [v setRunning:NO];
     v->panel = nullptr;
     [v removeFromSuperview];
@@ -90,9 +90,9 @@ void Desktop::remove() {
 bool Desktop::show(bool on) {
     if (!native)
         return false;
-    auto *v = (LATENIGHT_VIEW *)native;
+    auto *v = (LATENIGHTFM_VIEW *)native;
     [v setHidden:!on];
     [v setRunning:on];
     return true;
 }
-} // namespace latenight
+} // namespace latenightfm

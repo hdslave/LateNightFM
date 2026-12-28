@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-namespace latenight {
+namespace latenightfm {
 struct Desktop {
     static constexpr int w = 780, h = 285;
     uint32_t pixels[w * h]{};
@@ -12,4 +12,4 @@ struct Desktop {
     void remove();
     bool show(bool visible);
 };
-} // namespace latenight
+} // namespace latenightfm
