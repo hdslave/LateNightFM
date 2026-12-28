@@ -121,8 +121,16 @@ struct Instance {
         engine.reset();
         applied = before;
         for (int i = 0; i < Count; ++i)
-            if (open[i])
-                mark(i);
+            if (open[i]) {
+                // The load cancelled this drag. Close it before processing frame-zero automation.
+                clap_event_param_gesture_t end{
+                    {sizeof(end), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_IS_LIVE},
+                    clap_id(i)};
+                if (events && events->try_push(events, &end.header))
+                    open[i] = false;
+                else
+                    mark(i);
+            }
     }
     void drain(bool preview = false) {
         for (int j = 0; j < Groups; ++j) {
@@ -303,6 +311,13 @@ struct Instance {
             transport(*tr);
         uint32_t n = in ? in->size(in) : 0;
         auto render = [&](uint32_t to) {
+            // Events split the block. No FM clocks advance over a silent span.
+            if (time < to && !engine.sounding()) {
+                std::fill(l + time, l + to, 0.f);
+                std::fill(r + time, r + to, 0.f);
+                time = to;
+                return;
+            }
             while (time < to) {
                 float y = engine.render();
                 l[time] = r[time] = y;
@@ -330,15 +345,19 @@ struct Instance {
                 render(h->time);
                 frameStart = engine.order;
             }
-            if (frames || h->type == CLAP_EVENT_PARAM_VALUE)
-                event(h, frameStart);
+#ifndef LATENIGHTFM_VST3_INPUT
+            if (!frames && h->type != CLAP_EVENT_PARAM_VALUE)
+                continue;
+#endif
+            // The VST3 adapter sends zero-sample note-offs and pedal changes through flush.
+            event(h, frameStart);
         }
         if (!sent)
             drain();
         render(frames);
         events = nullptr;
         engine.hostFrame += frames;
-        if (engine.live || applied != seq.load())
+        if (engine.sounding() || applied != seq.load())
             return true;
         for (auto &bits : pending)
             if (bits.load())

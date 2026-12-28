@@ -431,6 +431,13 @@ int main(int argc, char **argv) {
                 data.inputEvents = &v.events;
                 data.inputParameterChanges = &v.changes;
                 data.outputParameterChanges = &v.outChanges;
+                if (chunk == 1 && pos == 14001) {
+                    // Hosts can send both releases in a separate call with no audio.
+                    data.numSamples = 0;
+                    CHECK(v.processor->process(data) == kResultOk);
+                    v.events.list.clear();
+                    data.numSamples = n;
+                }
                 CHECK(v.processor->process(data) == kResultOk);
                 for (int j = 0; j < n; ++j) {
                     CHECK(left[j] == vl[j] && right[j] == vr[j]);

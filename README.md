@@ -1,10 +1,18 @@
-# hdslave Late Night FM 0.2.1
+# hdslave Late Night FM 0.2.4
 
 An eight-voice, four-operator FM instrument for DriftOS on the SP-16, MPC Sample with hdslaveOS, and macOS and Windows hosts. It starts on **1991 Bass**. Play a low note softly, strike it hard, then hold it. The bright edge should give way to a round fundamental.
 
 ![1991 Bass on the DriftOS Classic Play page with six encoder assignments](docs/sp16-play.webp)
 
 This is a local test build. It has not yet run on the SP-16 or MPC hardware. The desktop editions use the same engine and expose both CLAP and VST3.
+
+### Changes in 0.2.4
+
+**1991 Bass** has a rounder soft strike and more pitch movement on held notes. The Pitch control starts at 28. Reload the factory sound to hear the new setting. Saved projects keep their stored Pitch setting.
+
+In algorithm 2, the final two operators retain fractional phase when both use sine waves. Their gains change smoothly between envelope ticks. This reduces the faint whistle behind quiet plucks. The algorithm also has finer velocity scaling on the modulators and a gentle high-frequency roll-off. Repeating the only sounding note keeps the output filter and resampler running through the retrigger. Fast releases now drain the residual output before sleep.
+
+A muted sine carrier stays silent. Ties keep the gain ramp in progress. The VST3 edition accepts releases sent in zero-sample calls. Loading a sound closes the previous gesture before the first automation event.
 
 ### Changes in 0.2.1
 
@@ -49,7 +57,7 @@ Choose a sound from the DriftOS preset strip. The host shows the six parameter n
 ### Desktop and MPC Sample
 
 - **Desktop** — Click the arrows beside the sound name to step through the factory sounds. An asterisk marks an edit. Click the tabs and drag the controls up and down. The editor follows host automation. The instrument sends the same signal to both stereo channels.
-- **MPC Sample** — Use −/+ for pages and Shift with −/+ for sounds. Turn the wheel to move the focus across both banks of three. Push to edit and push again to finish. The three knobs follow the visible bank. Amber marks under the values show physical knob positions until pickup.
+- **MPC Sample** — Use −/+ for pages. Open PRESETS in hdslaveOS to change sounds. Shift with −/+ controls undo and redo. Turn the wheel to move the focus across both banks of three. Push to edit and push again to finish. The three knobs follow the visible bank. Amber marks under the values show physical knob positions until pickup.
 
 ![Desktop Tone page](docs/tone.webp)
 
@@ -94,6 +102,10 @@ The engine runs the feedback loop at 3,579,545 / 64 Hz. Each operator uses a 32-
 
 ### What was measured
 
+For 0.2.4 we compared the default patch with two recorded TX81Z velocity sweeps. One fixed gain per instrument matched the reference groove. On the two passes estimated at velocity 34, the plug-in played about 0.15 and 0.06 dB quieter. The RMS difference in the relative levels of the first eight harmonics was 0.21 dB across the two phrases. We used a 200 ms Hann window per strike, normalized the first 16 partials together, then averaged each partial in dB over the phrase. These figures describe the recording used for tuning. The velocities are inferred from the audio.
+
+#### Earlier held-note measurements
+
 For the keyboard and velocity comparison, we used the original note files in [PatchArena’s LatelyBass set](https://patcharena.com/downloads/comment.php?dlid=1006), without sampler filters, sample looping or effects. We compared 21 pitches from MIDI 36 to 96 in three layers. The synth used velocities 43, 85 and 127. Only the sampled layer ranges are known. An [isolated C3 note](https://freewavesamples.com/yamaha-tx81z-lately-bass-c3) provides a separate check.
 
 A second [hardware sampling session](https://www.reddit.com/r/synthesizers/comments/lc97vm/i_liked_the_lately_bass_patch_from_the_yamaha/) covers 61 keys at nine velocity layers. Using the file labels as velocities, mean harmonic error fell from 3.15 to 0.96 dB and decay error from 2.20 to 0.20 dB compared with 0.1.0. Soft strikes remain the least certain because the source MIDI velocities are unconfirmed. On the separate C3 check the harmonic error rose from 0.355 to 0.404 dB.
@@ -106,7 +118,7 @@ Velocity between measured points, key scaling, pitch and amplitude modulation de
 
 ## Cost and test coverage
 
-The engine precomputes its tables at activation and reserves all voices in the instance. The 1 KiB amplitude table stores both polarities so that the sample loop can combine waveform and envelope attenuation in a single addition. The render loop uses fixed storage and lookup tables. A single playing voice bypasses the scan of the other seven slots. Level and envelope sweeps reuse frequency and velocity calculations. Morphing updates one set of operators and the engine skips FM modulation routing when its depths are zero. It requests sleep after voices and pending edits clear. A sample-accurate event can start a note within a block. Operator control changes take effect on the next internal control tick.
+The engine precomputes its tables at activation and reserves all voices in the instance. The 1 KiB amplitude table stores both polarities so that the sample loop can combine waveform and envelope attenuation in a single addition. The render loop uses fixed storage and lookup tables. A single playing voice bypasses the scan of the other seven slots. Level and envelope sweeps reuse frequency and velocity calculations. Morphing updates one set of operators and the engine skips FM modulation routing when its depths are zero. The engine clears silent spans in bulk and requests sleep after voices, filter tails and pending edits clear. A sample-accurate event can start a note within a block. Operator control changes take effect on the next internal control tick.
 
 Run `tools/bench.sh` to profile 128-frame calls at 48 kHz in the MPC profiler image. Counts include the small host loop and subtract a zero-block run. The workloads cover idle, bass, eight voices, forced stealing and OP2 Level automation. These counts cannot establish a real device's audio deadline margin.
 
@@ -114,9 +126,9 @@ Measured with Callgrind on the AArch64 build, 768 blocks per case, using the sup
 
 | Idle | 1991 Bass, one note | Eight voices | Voice stealing | Eight voices with 16 OP2 edits per block |
 | ---: | ---: | ---: | ---: | ---: |
-| 4,170 | 37,154 | 185,863 | 193,903 | 195,667 |
+| 2,128 | 36,711 | 190,632 | 199,313 | 200,429 |
 
-The tests measure the attack across three velocities and the level drop at five pitches after 1.5 seconds. They also check block boundaries, high-rate retriggers, tuning at note onset, parameter text, factory sounds, voice stealing, sustain, note IDs, controller resets, state, output bounds, competing panel and host edits, rejected edit events and panel navigation. Additional cases cover pressure targeting, pitch attack, overlapping and detached slides, ties, returning to held notes, tempo jumps and jitter, morph sweeps and state migration. Platform fingerprints are separate because floating-point evaluation can differ across toolchains.
+The tests check quiet plucks for high-frequency noise during the note and release. They measure repeated-note continuity, the attack across four velocities and the level drop at five pitches after 1.5 seconds. They also check block boundaries, high-rate retriggers, tuning at note onset, parameter text, factory sounds, voice stealing, sustain, note IDs, controller resets, state, output bounds, competing panel and host edits, rejected edit events and panel navigation. Additional cases cover pressure targeting, pitch attack, overlapping and detached slides, ties, returning to held notes, tempo jumps and jitter, morph sweeps, zero-length VST3 releases and recall of saved LNFM v2 pitch settings. Platform fingerprints are separate because floating-point evaluation can differ across toolchains.
 
 ## Installation
 

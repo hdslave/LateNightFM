@@ -331,17 +331,57 @@ static void bassResponse() {
         ev.note(0, CLAP_EVENT_NOTE_ON, key, v / 127., 7);
         return render(ev, late + window);
     };
-    for (const auto &point : {std::pair{36, 17.5}, {48, 18.1}, {60, 19.7}, {72, 24.6}, {84, 29.6}}) {
+    for (const auto &point : {std::pair{36, 17.5}, {48, 18.1}, {60, 19.7}, {72, 24.4}, {84, 29.2}}) {
         auto x = strike(point.first, 127);
         double drop = level(x.data()) - level(x.data() + late);
         assert(std::abs(drop - point.second) < .6);
     }
-    for (const auto &point : {std::pair{43, 1.}, {85, 9.}, {127, 20.}}) {
+    for (const auto &point : {std::pair{43, .3}, {85, 8.6}, {127, 19.2}}) {
         auto x = strike(60, point.first);
         double balance = partial(x.data(), 130.8128) - partial(x.data(), 65.4064);
         assert(std::abs(balance - point.second) < .8);
     }
-    puts("PASS 1991 Bass octave decay and velocity response");
+    auto soft = strike(51, 34);
+    double balance = partial(soft.data(), 77.78) - partial(soft.data(), 38.89);
+    assert(std::abs(balance + .96) < .4);
+    assert(std::abs(level(soft.data()) + 16.54) < .3);
+
+    // A second difference emphasizes the high, moving spurs on soft notes
+    // and the control-rate whistle immediately after note-off.
+    auto roughness = [](const Stereo &x, int start, int end) {
+        double sum = 0;
+        for (int n = start; n < end; ++n) {
+            double d = x[n - 1] - 2. * x[n] + x[n + 1];
+            sum += d * d;
+        }
+        return 10 * std::log10(sum / (end - start));
+    };
+    for (int key : {51, 55, 58}) {
+        Events pluck;
+        pluck.midi(0, 144, key, 34);
+        pluck.midi(11025, 128, key, 0);
+        auto x = render(pluck, 15000);
+        assert(peak(x) > .1f);
+        assert(roughness(x, 1058, 9261) < -78.);
+        assert(roughness(x, 11466, 13892) < -94.);
+    }
+
+    // Rapid repetitions of the only voice must preserve the output history.
+    for (int velocity : {34, 85}) {
+        Events phrase;
+        phrase.midi(0, 144, 51, velocity);
+        for (int n : {5512, 16538}) {
+            phrase.midi(n, 128, 51, 0);
+            phrase.midi(n, 144, 51, velocity);
+        }
+        auto held = render(phrase, 44100);
+        assert(held == render(phrase, 44100, 257));
+        for (int n : {5512, 16538}) {
+            assert(std::abs(held[n] - held[n - 1]) < .01f);
+            assert(std::abs(held[n + 1] - held[n]) < .01f);
+        }
+    }
+    puts("PASS 1991 Bass octave decay, soft strikes and retrigger continuity");
 }
 
 #include "performance.h"
@@ -426,6 +466,63 @@ int main(int argc, char **argv) {
     load(0);
     voiceEvents();
     bassResponse();
+    // A saved LNFM v2 patch retains the old pitch depth. Reloading uses the current default.
+    Stream prior;
+    assert(state->save(p, &prior.out));
+    prior.bytes[6 + Depth] = 112 + 7;
+    double depth = 0;
+    assert(state->load(p, &prior.in) && params->get_value(p, Depth, &depth) && depth == 7);
+    load(0);
+    assert(params->get_value(p, Depth, &depth) && depth == 28);
+
+    for (auto field : {Enabled, Level, Attack}) {
+        load(0);
+        Events mute;
+        mute.param(0, op(1, field), 0);
+        mute.midi(0, 144, 60, 85);
+        assert(peak(render(mute, 4096)) == 0);
+    }
+    load(0);
+    Events fade;
+    fade.midi(0, 144, 51, 85);
+    fade.param(4096, op(1, Enabled), 0);
+    auto muted = render(fade, 44100);
+    assert(peak(muted) > .1f && peak(muted, 34000) < 1e-7f);
+
+    // A fixed-frequency sine on a legato overlap must complete its current gain ramp.
+    auto tied = [&](bool overlap) {
+        load(0);
+        Events e;
+        e.param(0, Mode, 2);
+        e.param(0, op(1, RateScale), 0);
+        e.param(0, op(1, Attack), 30);
+        e.param(0, op(1, Fixed), 1);
+        e.param(0, op(1, Ratio), 4);
+        e.param(0, op(1, Range), 5);
+        e.param(0, op(2, Enabled), 0);
+        e.midi(0, 144, 60, 85);
+        if (overlap)
+            e.midi(14, 144, 61, 85);
+        return render(e, 2048);
+    };
+    auto single = tied(false);
+    assert(peak(single) > .1f && single == tied(true));
+
+    // With a fast release the DC filter can still be charged at voice retirement.
+    load(0);
+    Events fast;
+    fast.param(0, op(1, Release), 15);
+    fast.param(0, op(2, Level), 0);
+    fast.param(0, Depth, 0);
+    fast.midi(0, 144, 36, 85);
+    fast.midi(662, 128, 36, 0);
+    auto tail = render(fast, 4096);
+    assert(peak(tail) > .05f && peak(tail, 2048) == 0);
+    for (int i = 920; i < 2048; ++i)
+        assert(std::abs(tail[i] - tail[i - 1]) < .005f);
+    assert(tail == render(fast, 4096, 1));
+    puts("PASS saved pitch, muted sine operators, legato continuity and fast release");
+    load(0);
     Events notes;
     notes.note(7, CLAP_EVENT_NOTE_ON, 57, .9, 15);
     notes.note(16000, CLAP_EVENT_NOTE_OFF, 57, 0, 15);
@@ -655,6 +752,18 @@ int main(int argc, char **argv) {
                                      CLAP_EVENT_PARAM_GESTURE_END}));
     params->flush(p, &echo.in, &output);
     assert(params->get_value(p, decay, &received) && received == 0);
+    // Loading a preset cancels a gesture already reported to the host.
+    ui->touch(p, 0, 180, 190);
+    ui->touch(p, 1, 180, 164);
+    sent.clear();
+    params->flush(p, nullptr, &output);
+    assert((sent == std::vector<int>{CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_VALUE}));
+    load(0);
+    sent.clear();
+    params->flush(p, &echo.in, &output);
+    assert((sent == std::vector<int>{CLAP_EVENT_PARAM_GESTURE_END}));
+    assert(params->get_value(p, decay, &received) && received == 0);
+    ui->touch(p, 2, 180, 164);
     swipe(180, 26);
     load(0);
     sent.clear();

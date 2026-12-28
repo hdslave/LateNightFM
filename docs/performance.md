@@ -27,6 +27,8 @@ For a sharper transient, set **Pitch EG +3** and **EG time 25 ms**. The pitch fa
 
 ## Open up held notes
 
+On **1991 Bass**, start with LFO Speed 25 and Pitch 28. Hold a low note, then turn Pitch down to 7 for the subtler movement of 0.2.1. Set Pitch and Wheel to zero for a steady note.
+
 Set **Pressure** on Play and **Wheel FM** on Voice independently. Both use **FM route**. With a wheel and no pressure controller, try Wheel FM +12. Set Wheel on the original LFO page to zero to remove the wheel’s vibrato contribution. With neither controller, automate Bite.
 
 - **2+4** sends full depth to OP2 and half to OP4. **Mods** follows the selected algorithm and targets only its modulators. Algorithm 8 has none.

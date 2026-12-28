@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
-#define LATENIGHTFM_VERSION "0.2.1"
+#define LATENIGHTFM_VERSION "0.2.4"
 namespace latenightfm {
 enum Global {
     Algorithm,
@@ -192,7 +192,7 @@ constexpr Patch withVariation(Patch p) {
     }
     return p;
 }
-constexpr Patch bass = withVariation({2, 7, -12, 78, 0, 2, 2,  25, 0, 7,  50, 0, 99, 0,  1, 0,  0, 0, 31, 9, 0,
+constexpr Patch bass = withVariation({2, 7, -12, 78, 0, 2, 2,  25, 0, 28, 50, 0, 99, 0,  1, 0,  0, 0, 31, 9, 0,
                                       0, 8, 0,   0,  1, 0, 0,  0,  1, 74, 0,  1, 0,  0,  0, 31, 9, 0, 0,  8, 0,
                                       1, 1, 0,   0,  0, 1, 71, 4,  5, -3, 0,  0, 31, 17, 0, 0,  8, 0, 1,  1, 0,
                                       0, 0, 1,   79, 4, 1, 0,  0,  0, 31, 16, 3, 7,  8,  0, 3,  0, 0, 0,  2, 1});

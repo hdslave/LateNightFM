@@ -10,6 +10,7 @@ constexpr int floorEg = 1023 * 65536;
 constexpr int countVoices = 8;
 struct Tables {
     uint16_t wave[8][1024];
+    int16_t sine[1025];
     int16_t amplitude[512];
     int delta[64];
     float pitch[128 * 2 + 1];
@@ -28,6 +29,8 @@ struct Tables {
                 const int loss = s == 0 ? 4096 : int(-256 * std::log2(std::abs(s)) + .5);
                 wave[w][i] = uint16_t((loss << 1) | (s < 0));
             }
+        for (int i = 0; i <= 1024; ++i)
+            sine[i] = int16_t(std::lround(16383 * std::sin(i * 6.283185307179586 / 1024.0)));
         for (int i = 0; i < 256; ++i) {
             int level = int(1024 * std::exp2((255 - i) / 256.0) + .5) * 4;
             amplitude[2 * i] = int16_t(level);
@@ -80,6 +83,18 @@ inline int sensitivity(int v, int k) {
     auto scale = [&](int row) { return points[row][j] * (span - mix) + points[row][j + 1] * mix; };
     return (scale(i) * (8 - f) + scale(i + 1) * f + span * 4) / (span * 8);
 }
+// Fine attenuation for the parallel modulators and their common operator.
+// Units are 1/256 of a level step, interpolated only at voice setup.
+inline int responseBias(int i, int velocity) {
+    static constexpr int16_t curve[3][9] = {
+        {96, 96, 96, 96, 64, 16, 32, 0, 0},
+        {128, 160, 160, 96, 128, 96, 96, 160, 192},
+        {0, 0, 0, 0, 0, 48, 56, -64, -144}};
+    int index = velocity >> 4;
+    int f = (velocity & 15) + (velocity == 127);
+    const auto &a = curve[i - 1];
+    return a[index] + ((a[index + 1] - a[index]) * f) / 16;
+}
 struct Env {
     enum Phase { Rise, Fall, Hold, Off } phase;
     int eg, d1, d2, rel, knee, ar;
@@ -127,7 +142,8 @@ struct Osc {
     bool fixed;
     int loss, bias;
     void level(const int *p) {
-        target = (p[Enabled] && p[Level] ? std::min(127, attenuation(p[Level]) + bias) : 128) * 256;
+        target = p[Enabled] && p[Level] ? std::clamp(attenuation(p[Level]) * 256 + bias, 0, 127 * 256)
+                                        : 128 * 256;
     }
     void prepare(const Tables &t, const int *p, int key, int velocity, int compensation, float note, bool init) {
         table = t.wave[p[Wave] - 1];
@@ -137,7 +153,7 @@ struct Osc {
         shift = p[Shift];
         am = p[Am];
         int ls = std::max(0, key - 36);
-        bias = sensitivity(velocity, p[Velocity]) + compensation + int(p[Scaling] * ls * ls / 7000);
+        bias = (sensitivity(velocity, p[Velocity]) + p[Scaling] * ls * ls / 7000) * 256 + compensation;
         level(p);
         fixed = p[Fixed] != 0;
         double hz = fixed ? fixedHz(p[Ratio], p[Fine], p[Range]) : note * multiplier(p[Ratio], p[Fine]);
@@ -177,7 +193,45 @@ struct Osc {
         return (t.amplitude[word & 511] >> std::min(30, word >> 9)) + (word & 1);
     }
 };
+// Keep fractional phase through the final two sine operators of algorithm 2.
+// The gain moves over a control interval so fast releases have no step at the tick rate.
+struct SineGain {
+    static_assert(tick == 16, "The sine gain uses four fractional bits");
+    int gain = 0, step = 0;
+    void control(const Tables &t, const Osc &osc, bool ramp) {
+        // At the attenuation floor even one fractional unit would survive the signed shift.
+        if (osc.tl == 128 * 256 || (osc.env.phase == Env::Rise && osc.env.eg == floorEg)) {
+            gain = step = 0;
+            return;
+        }
+        const int loss = osc.loss;
+        const int target = (t.amplitude[loss & 511] * tick) >> std::min(30, loss >> 9);
+        if (!ramp)
+            gain = target;
+        step = (target - gain) / tick;
+    }
+    int sample(const Tables &t, Osc &osc, uint32_t mod) {
+        const uint32_t p = osc.phase + mod;
+        osc.phase += osc.increment;
+        const unsigned i = p >> 22;
+        const int a = t.sine[i], b = t.sine[i + 1];
+        const int y = a + (((b - a) * int((p >> 10) & 4095) + 2048) >> 12);
+        gain += step;
+        // |y| <= 16383 and gain <= 8180 * 16. Keep 18 low bits for phase modulation.
+        return y * gain;
+    }
+};
 struct Voice {
+    SineGain carrier, modulator;
+    bool sinePair = false;
+    void updateSineGains(const Tables &t, int a, bool advance) {
+        const bool enabled = a == 2 && ops[0].table == t.wave[0] && ops[1].table == t.wave[0];
+        if (enabled) {
+            carrier.control(t, ops[0], sinePair && advance);
+            modulator.control(t, ops[1], sinePair && advance);
+        }
+        sinePair = enabled;
+    }
     Osc ops[4];
     int key = -1, channel = 0, id = -1, velocity = 0, fb1 = 0, fb2 = 0, last = 0, carry = 0, fade = 0;
     uint64_t start = 0, order = 0;
@@ -198,7 +252,11 @@ struct Voice {
             if (!(mask & (1u << i)))
                 continue;
             int comp = (carriers(a) & (1 << i)) ? (a == 8 ? 16 : a >= 6 ? 13 : a == 5 ? 8 : 0) : 0;
-            ops[i].prepare(t, &p[op(i + 1)], k, velocity, comp, hz, init);
+            const int *values = &p[op(i + 1)];
+            int bias = comp * 256;
+            if (a == 2 && i && values[Velocity])
+                bias += responseBias(i, velocity);
+            ops[i].prepare(t, values, k, velocity, bias, hz, init);
         }
     }
     // A morph or a level sweep does not invalidate pitch, waveform or velocity scaling.
@@ -234,16 +292,25 @@ struct Voice {
         const int d = ops[3].sample(t, feedback ? (fb1 + fb2) >> (10 - feedback) : 0);
         fb2 = fb1;
         fb1 = d;
-        const int c = ops[2].sample(t, (a == 2 || a == 3 || a == 8) ? 0 : d >> 1);
-        const int b = ops[1].sample(t, a == 1 || a == 3 ? c >> 1 : a == 2 ? (c + d) >> 1 : a == 6 ? d >> 1 : 0);
-        int m = a == 3 ? (b + d) : a == 4 ? (b + c) : a == 6 ? d : (a <= 5 ? b : 0);
-        int out = ops[0].sample(t, m >> 1);
-        if (a >= 5)
-            out += c;
-        if (a >= 6)
-            out += b;
-        if (a == 8)
-            out += d;
+        int out;
+        if (sinePair && a == 2) {
+            const int c = ops[2].sample(t, 0);
+            // A modulation unit is 2^21 phase units. The second operator retains 18 extra bits.
+            const int b = modulator.sample(t, ops[1], uint32_t(c + d) << 21);
+            out = carrier.sample(t, ops[0], uint32_t(b) << 3) >> 18;
+        } else {
+            const int c = ops[2].sample(t, (a == 2 || a == 3 || a == 8) ? 0 : d >> 1);
+            int input = a == 1 || a == 3 ? c >> 1 : a == 2 ? (c + d) >> 1 : a == 6 ? d >> 1 : 0;
+            const int b = ops[1].sample(t, input);
+            int m = a == 3 ? (b + d) : a == 4 ? (b + c) : a == 6 ? d : (a <= 5 ? b : 0);
+            out = ops[0].sample(t, m >> 1);
+            if (a >= 5)
+                out += c;
+            if (a >= 6)
+                out += b;
+            if (a == 8)
+                out += d;
+        }
         if (fade)
             out += carry * fade-- / 64;
         last = std::clamp(out, -16384, 16384);
@@ -279,6 +346,9 @@ struct Engine {
     Patch sound = bass;
     unsigned shapeDirty = 0;
     bool expressive = false;
+    // One shared reconstruction pole at the chip rate for the bass algorithm.
+    static float dampingFor(int algorithm) { return algorithm == 2 ? .68f : 0.f; }
+    float damping = 0, tailDecay = 0;
     float channelPressure[16]{};
     bool tie[16]{};
     int portamento[16]{};
@@ -304,6 +374,7 @@ struct Engine {
         clock = order = live = until = 0;
         fraction = 0;
         volume = p[Volume];
+        damping = dampingFor(p[Algorithm]);
         stacked = 0;
         lastKey = -1;
         tempo = 120;
@@ -319,6 +390,7 @@ struct Engine {
     }
     void setup(double sampleRate) {
         rate = sampleRate;
+        tailDecay = float(std::exp(-1000. / rate));
         t.init();
         step = chipRate / rate;
         reset();
@@ -397,11 +469,14 @@ struct Engine {
         for (auto &v : voices)
             if (v.key >= 0)
                 finish(v);
+        prev = next = dc = 0;
         lastKey = -1;
     }
     void change(int i, int value, uint32_t offset = 0) {
         if (p[i] == value)
             return;
+        if (i == Algorithm)
+            damping = dampingFor(value);
         if (i == Mode)
             endAll();
         p[i] = sound[i] = value;
@@ -437,7 +512,7 @@ struct Engine {
         if (!live)
             volume = p[Volume];
     }
-    void finish(Voice &v) {
+    void finish(Voice &v, bool natural = false) {
         notify(v.channel, v.key, v.id);
         v.key = -1;
         if (live && --live == 1) {
@@ -447,7 +522,8 @@ struct Engine {
                     break;
                 }
         }
-        if (!live)
+        // A fast release may end while the DC blocker still holds a substantial offset.
+        if (!live && (!natural || std::abs(next) < .0001f))
             prev = next = dc = 0;
     }
     void rollNoise() {
@@ -457,7 +533,9 @@ struct Engine {
     void startLfo(uint32_t offset) {
         if (live && p[LfoReset] != 1)
             return;
-        lfo = 0;
+        // Begin the bass triangle on its rising slope. Key and song reset keep phase zero.
+        const bool bassPhrase = !p[Sync] && !p[LfoReset] && p[Algorithm] == 2 && p[Shape] == 2;
+        lfo = bassPhrase ? .36f : 0.f;
         alignLfo(offset);
         if (p[Shape] == 3 && (p[Sync] || p[LfoReset] || p[LfoTone]))
             rollNoise();
@@ -528,22 +606,25 @@ struct Engine {
             return (carriers(p[Algorithm]) & (1 << i)) ? 0 : depth;
         return (route == 6 || route == i + 2) ? depth : 0;
     }
-    void control(Voice &v, bool advance) {
+    void control(Voice &v, bool advance, bool carry = false) {
         float mod = modulation(v);
         float pm = pitch(v, mod);
         int am = int((1 - mod) * p[Tremolo] * 5.f);
         if (!expressive) {
             for (auto &o : v.ops)
                 o.control(t, pm, am, advance);
-            return;
+        } else {
+            float press = v.pressure >= 0 ? v.pressure : channelPressure[v.channel];
+            int fm = int((p[Pressure] * press + p[WheelTone] * wheel[v.channel]) * 256);
+            int lfoFm = int(mod * p[LfoTone] * 256);
+            for (int i = 0; i < 4; ++i) {
+                int level = routed(p[ExpressionRoute], i, fm) + routed(p[LfoRoute], i, lfoFm);
+                v.ops[i].control(t, pm, am, advance, level);
+            }
         }
-        float press = v.pressure >= 0 ? v.pressure : channelPressure[v.channel];
-        int fm = int((p[Pressure] * press + p[WheelTone] * wheel[v.channel]) * 256);
-        int lfoFm = int(mod * p[LfoTone] * 256);
-        for (int i = 0; i < 4; ++i) {
-            int level = routed(p[ExpressionRoute], i, fm) + routed(p[LfoRoute], i, lfoFm);
-            v.ops[i].control(t, pm, am, advance, level);
-        }
+        // A tied note can change pitch between control ticks. Leave its ramp in flight.
+        if (!carry)
+            v.updateSineGains(t, p[Algorithm], advance);
     }
     void removeHeld(int index, bool sendEnd) {
         auto &h = held[index];
@@ -600,7 +681,7 @@ struct Engine {
         v.pedal = false;
         v.order = note.order;
         v.configure(t, sound, !carry);
-        control(v, false);
+        control(v, false, carry);
     }
     void on(int ch, int k, int id, int vel, uint64_t frameStart, uint32_t offset) {
         if (k < 0 || k > 127 || ch < 0 || ch > 15)
@@ -639,16 +720,23 @@ struct Engine {
         }
         auto &v = *best;
         int cut = v.key < 0 ? 0 : v.last;
-        if (v.key >= 0)
-            finish(v);
+        // Replacing a slot keeps the mixer running. Retiring the last voice
+        // here would clear the DC and interpolation history mid-waveform.
         startLfo(offset);
-        if (!live) {
-            solo = int(best - voices);
-            until = 0;
-            fraction = 0;
-            volume = p[Volume];
+        if (v.key >= 0) {
+            notify(v.channel, v.key, v.id);
+            // At high host rates a new phrase may still be waiting for its first FM sample.
+            if (live == 1 && v.start == clock && !until)
+                fraction = 0;
+        } else {
+            if (!live) {
+                solo = int(best - voices);
+                until = 0;
+                fraction = 0;
+                volume = p[Volume];
+            }
+            ++live;
         }
-        ++live;
         v.pressure = -1;
         v.slideFrom = 0;
         v.carry = cut;
@@ -668,6 +756,8 @@ struct Engine {
         control(v, false);
     }
     void off(int ch, int k, int id, bool choke, uint32_t offset) {
+        if (!live && choke && k < 0)
+            prev = next = dc = 0;
         if (p[Mode]) {
             for (int i = stacked - 1; i >= 0; --i)
                 if (held[i].matches(ch, k, id))
@@ -724,7 +814,7 @@ struct Engine {
                             live = 0;
                             prev = next = dc = 0;
                         } else
-                            finish(v);
+                            finish(v, true);
                     }
                 }
             dirty = levelDirty = envDirty = 0;
@@ -744,21 +834,32 @@ struct Engine {
         // The measured fundamental rolls off relative to H2 below about 23 Hz.
         dc += .00254f * (raw - dc);
         prev = next;
-        next = raw - dc;
+        const float input = raw - dc;
+        next = input + damping * (prev - input);
+    }
+    bool sounding() const { return live || next != 0; }
+    static float limit(float y) {
+        float a = std::abs(y);
+        return a <= .8f ? y : std::copysign(.8f + .19f * (a - .8f) / (a - .61f), y);
     }
     float render() {
-        if (!live)
-            return 0;
+        if (!live) {
+            if (next == 0)
+                return 0;
+            // Drain the residual without running operators or carrying a stale DC value
+            // into a new note. Explicit choke and reset still silence immediately.
+            next = std::abs(next) < .00001f ? 0.f : next * tailDecay;
+            prev = next;
+            dc = -next;
+            return limit(next);
+        }
         fraction += step;
         while (fraction >= 1) {
             advance();
             fraction -= 1;
         }
         float y = prev + (next - prev) * float(fraction);
-        float a = std::abs(y);
-        if (a > .8f)
-            y = std::copysign(.8f + .19f * (a - .8f) / (a - .61f), y);
-        return y;
+        return limit(y);
     }
 };
 } // namespace latenightfm

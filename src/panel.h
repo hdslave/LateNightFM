@@ -162,7 +162,7 @@ template <class Frame> static bool drawSmall(const void *p, const Frame *f) {
     }
     g.box(0, 203, 320, 15, shadow);
     g.text(12, 207, "-/+ PAGE", label);
-    g.text(196, 207, "SHIFT -/+ SOUND", label);
+    g.text(196, 207, "SOUNDS  PRESETS", label);
     return true;
 }
 template <class Event> static bool smallInput(const void *p, const Event *e) {
