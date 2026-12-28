@@ -323,89 +323,131 @@ int main(int argc, char **argv) {
     uint32_t width, height;
     CHECK(gui->get_size(p, &width, &height) && width == 780 && height == 285);
     gui->destroy(p);
-    for (int chunk : {1, 37, 64, 512, 4000}) {
-        VstSynth v;
-        auto *view = v.controller->createView(ViewType::kEditor);
-        CHECK(view);
-        ViewRect box{};
-        CHECK(view->getSize(&box) == kResultOk && box.getWidth() == 780 && box.getHeight() == 285);
-        view->release();
-        for (uint32_t i = 0; i < params->count(p); ++i) {
-            clap_param_info_t info{};
-            CHECK(params->get_info(p, i, &info));
-            auto at = v.byName.find(info.name);
-            CHECK(at != v.byName.end() && at->second.id == info.id);
-            CHECK(std::abs(at->second.defaultNormalizedValue -
-                           (info.default_value - info.min_value) / (info.max_value - info.min_value)) < 1e-10);
-        }
-        p->reset(p);
-        float peak = 0;
-        for (int pos = 0; pos < 32000; pos += chunk) {
-            int n = std::min(chunk, 32000 - pos);
-            v.events.list.clear();
-            std::vector<clap_event_note_t> notes;
-            for (int j = 0; j < 4; ++j) {
-                int t = j < 2 ? 7 : 14001;
-                if (t < pos || t >= pos + n)
-                    continue;
-                int16_t key = 48 + 7 * (j % 2);
-                Event e{};
-                e.sampleOffset = t - pos;
-                if (j < 2) {
-                    e.type = Event::kNoteOnEvent;
-                    e.noteOn.pitch = key;
-                    e.noteOn.velocity = .75f;
-                    e.noteOn.noteId = j;
-                } else {
-                    e.type = Event::kNoteOffEvent;
-                    e.noteOff.pitch = key;
-                    e.noteOff.noteId = j % 2;
+    std::vector<float> original;
+    for (bool express : {false, true}) {
+        for (int chunk : {1, 37, 64, 512, 4000}) {
+            VstSynth v;
+            auto *view = v.controller->createView(ViewType::kEditor);
+            CHECK(view);
+            ViewRect box{};
+            CHECK(view->getSize(&box) == kResultOk && box.getWidth() == 780 && box.getHeight() == 285);
+            view->release();
+            for (uint32_t i = 0; i < params->count(p); ++i) {
+                clap_param_info_t info{};
+                CHECK(params->get_info(p, i, &info));
+                auto at = v.byName.find(info.name);
+                CHECK(at != v.byName.end() && at->second.id == info.id);
+                CHECK(std::abs(at->second.defaultNormalizedValue -
+                               (info.default_value - info.min_value) / (info.max_value - info.min_value)) <
+                      1e-10);
+            }
+            p->reset(p);
+            float peak = 0;
+            bool differs = false;
+            for (int pos = 0; pos < 32000; pos += chunk) {
+                int n = std::min(chunk, 32000 - pos);
+                v.events.list.clear();
+                v.changes.clear();
+                std::vector<clap_event_note_t> notes;
+                std::vector<const clap_event_header_t *> headers;
+                clap_event_param_value_t depth{};
+                clap_event_note_expression_t pressure{};
+                if (express && pos == 0) {
+                    auto id = v.byName.at("Pressure").id;
+                    v.changes.add(id, 0, .75);
+                    depth = {{sizeof(depth), 0, 0, CLAP_EVENT_PARAM_VALUE, 0}, id, nullptr, -1, -1, -1, -1, 16};
+                    headers.push_back(&depth.header);
                 }
-                v.events.list.push_back(e);
-                notes.push_back({{sizeof(clap_event_note_t), uint32_t(t - pos), 0,
-                                  uint16_t(j < 2 ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF), 0},
-                                 j % 2,
-                                 0,
-                                 0,
-                                 key,
-                                 .75});
+                for (int j = 0; j < 4; ++j) {
+                    int t = j < 2 ? 7 : 14001;
+                    if (t < pos || t >= pos + n)
+                        continue;
+                    int16_t key = 48 + 7 * (j % 2);
+                    Event e{};
+                    e.sampleOffset = t - pos;
+                    if (j < 2) {
+                        e.type = Event::kNoteOnEvent;
+                        e.noteOn.pitch = key;
+                        e.noteOn.velocity = .75f;
+                        e.noteOn.noteId = j;
+                    } else {
+                        e.type = Event::kNoteOffEvent;
+                        e.noteOff.pitch = key;
+                        e.noteOff.noteId = j % 2;
+                    }
+                    v.events.list.push_back(e);
+                    notes.push_back({{sizeof(clap_event_note_t), uint32_t(t - pos), 0,
+                                      uint16_t(j < 2 ? CLAP_EVENT_NOTE_ON : CLAP_EVENT_NOTE_OFF), 0},
+                                     j % 2,
+                                     0,
+                                     0,
+                                     key,
+                                     .75});
+                }
+                for (auto &note : notes)
+                    headers.push_back(&note.header);
+                if (express && pos <= 1000 && pos + n > 1000) {
+                    Event e{};
+                    e.type = Event::kPolyPressureEvent;
+                    e.sampleOffset = 1000 - pos;
+                    e.polyPressure.pitch = 55;
+                    e.polyPressure.noteId = 1;
+                    e.polyPressure.pressure = .875f;
+                    v.events.list.push_back(e);
+                    pressure = {{sizeof(pressure), uint32_t(e.sampleOffset), 0, CLAP_EVENT_NOTE_EXPRESSION, 0},
+                                CLAP_NOTE_EXPRESSION_PRESSURE,
+                                1,
+                                0,
+                                0,
+                                55,
+                                .875};
+                    headers.push_back(&pressure.header);
+                }
+                clap_input_events_t in{
+                    &headers,
+                    [](const clap_input_events_t *l) {
+                        return uint32_t(static_cast<decltype(headers) *>(l->ctx)->size());
+                    },
+                    [](const clap_input_events_t *l, uint32_t i) -> const clap_event_header_t * {
+                        return (*static_cast<decltype(headers) *>(l->ctx))[i];
+                    }};
+                float left[4096], right[4096], vl[4096], vr[4096];
+                float *ptr[] = {left, right};
+                float *other[] = {vl, vr};
+                clap_audio_buffer_t audio{ptr, nullptr, 2, 0, 0};
+                clap_process_t block{};
+                block.audio_outputs = &audio;
+                block.audio_outputs_count = 1;
+                block.frames_count = n;
+                block.in_events = &in;
+                CHECK(p->process(p, &block) != CLAP_PROCESS_ERROR);
+                AudioBusBuffers out{};
+                out.numChannels = 2;
+                out.channelBuffers32 = other;
+                ProcessData data{};
+                data.numSamples = n;
+                data.numOutputs = 1;
+                data.outputs = &out;
+                data.inputEvents = &v.events;
+                data.inputParameterChanges = &v.changes;
+                data.outputParameterChanges = &v.outChanges;
+                CHECK(v.processor->process(data) == kResultOk);
+                for (int j = 0; j < n; ++j) {
+                    CHECK(left[j] == vl[j] && right[j] == vr[j]);
+                    if (!express && chunk == 1)
+                        original.push_back(vl[j]);
+                    if (original[pos + j] != vl[j]) {
+                        CHECK(express && pos + j >= 1000);
+                        differs = true;
+                    }
+                    peak = std::max(peak, std::abs(vl[j]));
+                }
             }
-            clap_input_events_t in{&notes,
-                                   [](const clap_input_events_t *l) {
-                                       return uint32_t(static_cast<decltype(notes) *>(l->ctx)->size());
-                                   },
-                                   [](const clap_input_events_t *l, uint32_t i) -> const clap_event_header_t * {
-                                       return &(*static_cast<decltype(notes) *>(l->ctx))[i].header;
-                                   }};
-            float left[4096], right[4096], vl[4096], vr[4096];
-            float *ptr[] = {left, right};
-            float *other[] = {vl, vr};
-            clap_audio_buffer_t audio{ptr, nullptr, 2, 0, 0};
-            clap_process_t block{};
-            block.audio_outputs = &audio;
-            block.audio_outputs_count = 1;
-            block.frames_count = n;
-            block.in_events = &in;
-            CHECK(p->process(p, &block) != CLAP_PROCESS_ERROR);
-            AudioBusBuffers out{};
-            out.numChannels = 2;
-            out.channelBuffers32 = other;
-            ProcessData data{};
-            data.numSamples = n;
-            data.numOutputs = 1;
-            data.outputs = &out;
-            data.inputEvents = &v.events;
-            data.inputParameterChanges = &v.changes;
-            data.outputParameterChanges = &v.outChanges;
-            CHECK(v.processor->process(data) == kResultOk);
-            for (int j = 0; j < n; ++j) {
-                CHECK(left[j] == vl[j] && right[j] == vr[j]);
-                peak = std::max(peak, std::abs(vl[j]));
-            }
+            CHECK(peak > .1f && differs == express);
+            printf("PASS %d frame CLAP and VST3 stereo match, peak %.5f\n", chunk, peak);
         }
-        CHECK(peak > .1f);
-        printf("PASS %d frame CLAP and VST3 stereo match, peak %.5f\n", chunk, peak);
     }
+    puts("PASS keyed pressure reaches the addressed voice in CLAP and VST3");
     p->stop_processing(p);
     p->deactivate(p);
     p->destroy(p);

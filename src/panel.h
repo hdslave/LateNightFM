@@ -1,12 +1,5 @@
 // Included in namespace latenight. Only the editor thread paints or routes gestures.
 #include "ui/rack.h"
-static bool modified(Instance &s) {
-    const auto &p = presetTable[s.preset].data;
-    for (int i = 0; i < Count; ++i)
-        if (s.get(i) != p[i])
-            return true;
-    return false;
-}
 static void choosePage(Instance &s, int page) {
     s.page = std::clamp(page, 0, Pages - 1);
     s.focus = 0;
@@ -17,22 +10,72 @@ static void choosePage(Instance &s, int page) {
 #endif
     s.redraw();
 }
+#if defined(SP16)
+#include "ui/sp16.h"
+static const sixteen_plugin_screen_t screen2 = {
+    sizeof(screen2),
+    2,
+    [](const void *, uint16_t *w, uint16_t *h) {
+        *w = 780;
+        *h = 285;
+        return true;
+    },
+    opened,
+    closePanel,
+    [](const void *p, const sixteen_screen_surface_t *f, bool force, sixteen_screen_rect_t *d,
+       uint32_t max) -> uint32_t {
+        if (!f || f->struct_size < sizeof(*f) || f->version < 2 || !d || !max)
+            return 0;
+        if (!paint(self(p), f->pixels, f->width, f->height, f->stride, force, d))
+            return 0;
+        return 1;
+    },
+    touch,
+    turn,
+    push};
+static const sixteen_plugin_screen_v1_t screen1 = {
+    [](const void *p) { opened(p, 780, 285); },
+    closePanel,
+    [](const void *p, const sixteen_screen_surface_v1_t *f, bool force) {
+        return paint(self(p), f->pixels, f->width, f->height, f->stride, force);
+    },
+    touch,
+    turn,
+    push,
+    [](const void *p, uint32_t *ids, char *name) {
+        auto &s = self(p);
+        for (int i = 0; i < 6; ++i)
+            ids[i] = 6 * s.page + i;
+        std::strcpy(name, pages[s.page]);
+        return true;
+    }};
+#else
+static bool modified(Instance &s) {
+    const auto &p = presetTable[s.preset].data;
+    for (int i = 0; i < Count; ++i)
+        if (s.get(i) != p[i])
+            return true;
+    return false;
+}
 static void patch(Instance &s, int delta) {
     const auto &next = presetTable[(s.preset.load() + Presets + delta % Presets) % Presets];
     selectPreset(&s.plugin, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, next.key);
 }
+// A stored B endpoint has six fields per operator. Its envelope uses the same
+// geometry as A, even when a factory target is temporarily selected.
 static void envelope(const Canvas &g, Instance &s, int k, int x, int y, int w, int h) {
     g.recess(x, y, w, h);
+    auto eg = [&](Field f) { return s.get(k + (k >= Variation ? int(f) - Attack + 1 : int(f))); };
     int l = x + 9, b = y + h - 10, r = x + w - 10, t = y + 10;
     for (int i = 1; i < 8; i++)
         g.box(l + (r - l) * i / 8, t, 1, b - t, grid);
     for (int i = 0; i <= 4; i++)
         g.box(l, t + (b - t) * i / 4, r - l, 1, grid);
-    int peak = l + 4 + (r - l) * (31 - s.get(k + Attack)) / 130;
-    int knee = peak + 10 + (r - l) * (31 - s.get(k + Decay)) / 110;
-    int mid = b - (b - t) * s.get(k + Sustain) / 15;
-    int release = l + (r - l) * 3 / 4, end = release + 4 + (r - release - 4) * (15 - s.get(k + Release)) / 14;
-    int tail = mid + (b - mid) * s.get(k + Tail) / 31;
+    int peak = l + 4 + (r - l) * (31 - eg(Attack)) / 130;
+    int knee = peak + 10 + (r - l) * (31 - eg(Decay)) / 110;
+    int mid = b - (b - t) * eg(Sustain) / 15;
+    int release = l + (r - l) * 3 / 4, end = release + 4 + (r - release - 4) * (15 - eg(Release)) / 14;
+    int tail = mid + (b - mid) * eg(Tail) / 31;
     g.stroke(l, b, peak, t, traceInk);
     g.stroke(peak, t, knee, mid, traceInk);
     g.stroke(knee, mid, release, tail, traceInk);
@@ -66,12 +109,28 @@ template <class Frame> static bool drawSmall(const void *p, const Frame *f) {
     g.box(0, 0, 320, 218, plate);
     g.box(0, 0, 320, 1, rim);
     g.nameplate(9, 6);
-    g.text(10, 25, "FM TONE GENERATOR", label);
+    if (s.page >= BPage)
+        g.text(10, 25, s.get(MorphTo) ? "CUSTOM B OFF" : "CUSTOM B", amber);
+    else
+        g.text(10, 25, "FM TONE GENERATOR", label);
     g.recess(138, 4, 177, 32, lcd);
     g.text(145, 11, presetTable[s.preset].name, lcdInk, 2, false, 13);
     if (modified(s))
         g.text(303, 10, "*", lcdInk);
-    if (s.page < 2) {
+    if (s.page >= PlayPage) {
+        operatorScreen(g, s, s.page >= BPage ? s.page - BPage + 1 : 2, 5, 39, 133, 57);
+        if (s.page >= BPage)
+            envelope(g, s, bField(s.page - BPage + 1), 142, 39, 173, 57);
+        else {
+            g.recess(142, 39, 173, 57);
+            g.text(152, 47, modes[s.get(Mode)], traceInk);
+            g.text(230, 47, divisions[s.get(Sync)], traceInk);
+            g.text(152, 65, "B", label);
+            g.text(174, 65, variationName(s.get(MorphTo)), amber);
+            g.box(152, 83, 151, 3, grid);
+            g.box(152, 83, 1 + s.get(Morph) * 3 / 2, 3, traceInk);
+        }
+    } else if (s.page < 2) {
         routing(g, s, 5, 39, 150, 57);
         operatorScreen(g, s, s.page == 0 && s.focus == 1 ? 4 : 1, 159, 39, 156, 57);
     } else {
@@ -94,7 +153,8 @@ template <class Frame> static bool drawSmall(const void *p, const Frame *f) {
         g.dial(c, 152, i, v, hit);
         char str[24];
         format(i, v, str, sizeof(str));
-        g.text(c, 179, str, hit ? amber : silk, 2, true, 12);
+        g.text(c, 179, str, hit ? amber : silk, std::strlen(str) > 8 ? 1 : 2, true,
+               std::strlen(str) > 8 ? 7 : 12);
         if (pickup[j] >= 0) {
             g.box(c - 45, 198, 91, 1, rim);
             g.box(c - 46 + pickup[j] * 89 / 127, 197, 4, 3, amber);
@@ -139,9 +199,7 @@ static void header(const Canvas &g, Instance &s) {
     g.screw(766, 21);
     g.nameplate(27, 8);
     g.text(28, 26, "FM TONE GENERATOR", label);
-    g.text(189, 10, "4 OP / 8 VOICE", silk);
-    for (int j = 0; j < Presets; ++j)
-        g.lamp(189 + j * 12, 27, j == s.preset);
+    g.key(177, 5, 110, 34, "PLAY", s.page >= PlayPage);
     g.key(297, 5, 43, 34, "<", false, false);
     g.recess(345, 4, 212, 36, lcd);
     int preset = s.preset;
@@ -172,7 +230,30 @@ static bool paint(Instance &s, Color *px, int w, int h, int stride, bool force) 
     g.box(0, 0, 780, 1, rim);
     g.box(0, 284, 780, 1, shadow);
     header(g, s);
-    if (s.page < 2) {
+    if (s.page >= PlayPage) {
+        if (s.page >= BPage)
+            envelope(g, s, bField(s.page - BPage + 1), 6, 45, 204, 78);
+        else
+            operatorScreen(g, s, 2, 6, 45, 204, 78);
+        const char *labels[] = {"PLAY", "VOICE", "MOTION", "B1", "B2", "B3", "B4"};
+        if (s.page >= BPage)
+            g.text(221, 51, s.get(MorphTo) ? "CUSTOM OFF" : "CUSTOM", amber);
+        else
+            g.text(221, 51, modes[s.get(Mode)], traceInk);
+        g.text(307, 51, "LFO", label);
+        g.text(340, 51, divisions[s.get(Sync)], traceInk);
+        g.text(435, 51, "B", label);
+        g.text(452, 51, variationName(s.get(MorphTo)), amber);
+        g.box(564, 54, 201, 4, shadow);
+        g.box(564, 54, 1 + 2 * s.get(Morph), 4, amber);
+        for (int j = 0; j < 7; j++) {
+            const int x = 216 + j * 80;
+            const bool active = s.page == PlayPage + j;
+            g.key(x, 70, 77, 49, "", active, false);
+            g.engrave(x + 39, 82, labels[j], active ? amber : silk);
+            g.lamp(x + 35, 102, active);
+        }
+    } else if (s.page < 2) {
         routing(g, s, 6, 45, 235, 78);
         for (int j = 0; j < 4; ++j)
             operatorScreen(g, s, j + 1, 247 + j * 132, 45, 130, 78);
@@ -199,7 +280,7 @@ static bool paint(Instance &s, Color *px, int w, int h, int stride, bool force) 
         g.dial(c, 178, i, v, focus);
         char str[24];
         format(i, v, str, sizeof(str));
-        g.text(c, 212, str, focus ? amber : silk, 2, true);
+        g.text(c, 212, str, focus ? amber : silk, std::strlen(str) > 9 ? 1 : 2, true);
         g.key(x + 4, 243, 122, 36, tabs[j], tab == j);
     }
     return true;
@@ -218,18 +299,24 @@ static bool touch(const void *p, int32_t phase, int32_t x, int32_t y) {
         finishDrag(s);
         int col = x / 130;
         if (y < 41) {
-            if (x >= 293 && x < 610)
+            if (x >= 168 && x < 293)
+                choosePage(s, PlayPage);
+            else if (x >= 293 && x < 610)
                 patch(s, x < 350 ? -1 : 1);
             else
                 choosePage(s, (s.page + 1) % Pages);
         } else if (y >= 244) {
-            choosePage(s, col < 2 ? col : 2 + (col - 2) * 3 + (s.page < 2 ? 0 : (s.page - 2) % 3));
+            choosePage(
+                s, col < 2 ? col : 2 + (col - 2) * 3 + (s.page < 2 || s.page >= PlayPage ? 0 : (s.page - 2) % 3));
         } else if (y >= 126) {
             s.focus = col;
             s.drag = s.page * 6 + col;
             s.origin = s.get(s.drag);
             s.down = y;
             s.edit(s.drag, s.origin, Begin);
+        } else if (s.page >= PlayPage) {
+            if (x >= 216 && y >= 66)
+                choosePage(s, PlayPage + std::min(6, (x - 216) / 80));
         } else if (s.page >= 2 && x >= 430) {
             choosePage(s, s.page - (s.page - 2) % 3 + std::min(2, (x - 430) / 114));
         } else if (s.page < 2) {
@@ -261,67 +348,8 @@ static bool touch(const void *p, int32_t phase, int32_t x, int32_t y) {
     }
     return true;
 }
-#if defined(SP16)
-static void opened(const void *p, uint16_t w, uint16_t h) {
-    auto &s = self(p);
-    s.width = std::max(1, int(w));
-    s.height = std::max(1, int(h));
-    choosePage(s, s.page);
-}
-static void closePanel(const void *p) {
-    finishDrag(self(p));
-}
-static bool turn(const void *p, int32_t d) {
-    auto &s = self(p);
-    int i = s.page * 6 + s.focus;
-    s.edit(i, s.get(i) + std::clamp(d, -1000, 1000), Begin | Pending | End);
-    return true;
-}
-static bool push(const void *p) {
-    auto &s = self(p);
-    s.focus = (s.focus + 1) % 6;
-    s.redraw();
-    return true;
-}
-static const sixteen_plugin_screen_t screen2 = {
-    sizeof(screen2),
-    2,
-    [](const void *, uint16_t *w, uint16_t *h) {
-        *w = 780;
-        *h = 285;
-        return true;
-    },
-    opened,
-    closePanel,
-    [](const void *p, const sixteen_screen_surface_t *f, bool force, sixteen_screen_rect_t *d,
-       uint32_t max) -> uint32_t {
-        if (!f || f->struct_size < sizeof(*f) || f->version < 2 || !d || !max)
-            return 0;
-        if (!paint(self(p), f->pixels, f->width, f->height, f->stride, force))
-            return 0;
-        *d = {0, 0, f->width, f->height};
-        return 1;
-    },
-    touch,
-    turn,
-    push};
-static const sixteen_plugin_screen_v1_t screen1 = {
-    [](const void *p) { opened(p, 780, 285); },
-    closePanel,
-    [](const void *p, const sixteen_screen_surface_v1_t *f, bool force) {
-        return paint(self(p), f->pixels, f->width, f->height, f->stride, force);
-    },
-    touch,
-    turn,
-    push,
-    [](const void *p, uint32_t *ids, char *name) {
-        auto &s = self(p);
-        for (int i = 0; i < 6; ++i)
-            ids[i] = 6 * s.page + i;
-        std::strcpy(name, pages[s.page]);
-        return true;
-    }};
-#elif defined(DESKTOP)
+#if defined(DESKTOP)
 #include "gui.h"
+#endif
 #endif
 #endif

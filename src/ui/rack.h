@@ -172,6 +172,7 @@ struct Canvas {
         }
     }
 };
+#if !defined(SP16)
 // A small stack of operator cycles, scaled by output level and the shape of the first decay.
 // This is a parameter diagram. It never samples the voice engine or polls for notes.
 static void waveMesh(const Canvas &g, Instance &s, int n, int x, int y, int w, int h) {
@@ -237,6 +238,7 @@ static void operatorScreen(const Canvas &g, Instance &s, int n, int x, int y, in
 }
 // Node positions in signal-flow order, indexed by operator number minus one.
 // The input hit map uses the same layout. A mask names every downstream operator.
+#endif
 struct Routing {
     int x[4], y[4], dest[4];
 };
@@ -245,6 +247,7 @@ static constexpr Routing routes[] = {
     {{203, 113, 38, 113}, {34, 51, 51, 17}, {0, 1, 2, 1}}, {{203, 113, 113, 38}, {34, 51, 17, 17}, {0, 1, 1, 4}},
     {{175, 53, 175, 53}, {51, 51, 17, 17}, {0, 1, 0, 4}},  {{203, 143, 83, 26}, {53, 34, 15, 34}, {0, 0, 0, 7}},
     {{203, 143, 83, 26}, {34, 34, 34, 34}, {0, 0, 0, 4}},  {{203, 144, 85, 26}, {34, 34, 34, 34}, {0, 0, 0, 0}}};
+#if !defined(SP16)
 static void routing(const Canvas &g, Instance &s, int left, int top, int w, int h) {
     int algorithm = s.get(Algorithm);
     const auto &r = routes[algorithm - 1];
@@ -292,3 +295,4 @@ static void routing(const Canvas &g, Instance &s, int left, int top, int w, int 
                true);
     }
 }
+#endif

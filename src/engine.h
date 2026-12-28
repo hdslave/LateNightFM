@@ -125,7 +125,10 @@ struct Osc {
     float hzStep;
     int tl, target, shift, am;
     bool fixed;
-    int loss;
+    int loss, bias;
+    void level(const int *p) {
+        target = (p[Enabled] && p[Level] ? std::min(127, attenuation(p[Level]) + bias) : 128) * 256;
+    }
     void prepare(const Tables &t, const int *p, int key, int velocity, int compensation, float note, bool init) {
         table = t.wave[p[Wave] - 1];
         // Rate groups end on C. The key here already includes the patch transpose.
@@ -134,9 +137,8 @@ struct Osc {
         shift = p[Shift];
         am = p[Am];
         int ls = std::max(0, key - 36);
-        int a = attenuation(p[Level]) + sensitivity(velocity, p[Velocity]) + compensation +
-                int(p[Scaling] * ls * ls / 7000);
-        target = (p[Enabled] && p[Level] ? std::min(127, a) : 128) * 256;
+        bias = sensitivity(velocity, p[Velocity]) + compensation + int(p[Scaling] * ls * ls / 7000);
+        level(p);
         fixed = p[Fixed] != 0;
         double hz = fixed ? fixedHz(p[Ratio], p[Fine], p[Range]) : note * multiplier(p[Ratio], p[Fine]);
         // Offset in phase increments, with stronger beating in the upper octaves.
@@ -150,10 +152,13 @@ struct Osc {
             env.start();
         }
     }
-    void control(const Tables &t, float pm, int amp, bool advance) {
+    void control(const Tables &t, float pm, int amp, bool advance, int brightness = 0) {
         if (advance)
             env.step(t);
-        int gap = target - tl;
+        int goal = target;
+        if (brightness && target < 128 * 256)
+            goal = std::clamp(target - brightness, 0, 128 * 256);
+        int gap = goal - tl;
         tl += std::abs(gap) < 16 ? gap : gap / 16;
         loss = 2 * ((tl >> 3) + (env.eg >> (14 + (env.phase == Env::Off ? 0 : shift))) + amp * am);
         setPitch(pm);
@@ -177,7 +182,12 @@ struct Voice {
     int key = -1, channel = 0, id = -1, velocity = 0, fb1 = 0, fb2 = 0, last = 0, carry = 0, fade = 0;
     uint64_t start = 0, order = 0;
     bool held = false, pedal = false;
-    float tuning = 0;
+    float tuning = 0, pressure = -1;
+    float slideFrom = 0, slideRate = 0;
+    uint64_t slideStart = 0;
+    float slide(uint64_t now) const {
+        return slideFrom * std::max(0.f, 1.f - float(now - slideStart) * slideRate);
+    }
     bool matches(int ch, int k, int nid) const {
         return key >= 0 && (ch < 0 || ch == channel) && (k < 0 || k == key) && (nid < 0 || nid == id);
     }
@@ -189,6 +199,18 @@ struct Voice {
                 continue;
             int comp = (carriers(a) & (1 << i)) ? (a == 8 ? 16 : a >= 6 ? 13 : a == 5 ? 8 : 0) : 0;
             ops[i].prepare(t, &p[op(i + 1)], k, velocity, comp, hz, init);
+        }
+    }
+    // A morph or a level sweep does not invalidate pitch, waveform or velocity scaling.
+    void reshape(const Tables &t, const Patch &p, unsigned levels, unsigned rates) {
+        int code = std::clamp((key + p[Transpose] - 13) / 3, 0, 31);
+        for (unsigned bits = levels | rates; bits; bits &= bits - 1) {
+            int i = __builtin_ctz(bits);
+            const int *values = &p[op(i + 1)];
+            if (levels & (1u << i))
+                ops[i].level(values);
+            if (rates & (1u << i))
+                ops[i].env.rates(t, values, code);
         }
     }
     void release() {
@@ -228,6 +250,16 @@ struct Voice {
         return out;
     }
 };
+// In mono modes the current note owns voice zero. Keep displaced keys, including
+// their CLAP IDs and expression, until key-up so last-note priority can return to them.
+struct HeldKey {
+    int key, channel, id, velocity;
+    float tuning, pressure;
+    uint64_t order;
+    bool matches(int ch, int k, int nid) const {
+        return (ch < 0 || ch == channel) && (k < 0 || key == k) && (nid < 0 || nid == id);
+    }
+};
 struct Engine {
     Patch p = bass;
     Voice voices[countVoices];
@@ -241,47 +273,194 @@ struct Engine {
     float lfo = 0, heldNoise = 0, prev = 0, next = 0, dc = 0, volume = 0;
     uint32_t seed = 1;
     int until = 0, live = 0;
-    unsigned dirty = 0;
-    void (*ended)(void *, const Voice &) = nullptr;
+    unsigned dirty = 0, levelDirty = 0, envDirty = 0;
+    int solo = 0;
+    // The sounding patch is derived once per edit, never once per voice.
+    Patch sound = bass;
+    unsigned shapeDirty = 0;
+    bool expressive = false;
+    float channelPressure[16]{};
+    bool tie[16]{};
+    int portamento[16]{};
+    HeldKey held[128]{};
+    int stacked = 0, lastKey = -1;
+    double rate = 44100, tempo = 120, beat = 0;
+    uint64_t hostFrame = 0, beatFrame = 0;
+    float syncStep = 0, pitchRate = 0;
+    bool playing = false;
+    void (*ended)(void *, int, int, int) = nullptr;
     void *user = nullptr;
     void reset() {
         for (auto &v : voices)
             v = Voice{};
         for (int i = 0; i < 16; ++i) {
             bend[i] = wheel[i] = 0;
-            pedal[i] = false;
+            pedal[i] = tie[i] = false;
+            portamento[i] = -1;
+            channelPressure[i] = 0;
         }
         lfo = heldNoise = prev = next = dc = 0;
         seed = 1;
         clock = order = live = until = 0;
         fraction = 0;
         volume = p[Volume];
-        dirty = 0;
+        stacked = 0;
+        lastKey = -1;
+        tempo = 120;
+        playing = false;
+        hostFrame = beatFrame = 0;
+        beat = 0;
+        sound = p;
+        dirty = shapeDirty = 15;
+        updateMotion();
+        preparePatch();
+        dirty = levelDirty = envDirty = 0;
+        solo = 0;
     }
-    void setup(double rate) {
+    void setup(double sampleRate) {
+        rate = sampleRate;
         t.init();
         step = chipRate / rate;
         reset();
     }
-    void change(int i, int value) {
+    void updateMotion() {
+        expressive = p[Pressure] || p[WheelTone] || p[LfoTone];
+        pitchRate = float(1000. / (pitchMs(p[PitchTime]) * chipRate));
+        syncStep = float(tempo * cyclesPerBeat[p[Sync]] * (tick / (60. * chipRate)));
+    }
+    // Consume beat anchors at transport changes, not every host buffer. This keeps
+    // the phase on the FM clock through arbitrary buffer splits and PPQ rounding.
+    double position(uint32_t offset) const {
+        return playing ? beat + double(hostFrame + offset - beatFrame) * tempo / (60. * rate) : beat;
+    }
+    void alignLfo(uint32_t offset) {
+        if (p[LfoReset] == 2 && playing && p[Sync]) {
+            double cycles = position(offset) * cyclesPerBeat[p[Sync]];
+            lfo = float(cycles - std::floor(cycles));
+        }
+    }
+    void transport(double bpm, bool running, bool haveBeat, double ppq, uint32_t offset) {
+        if (!std::isfinite(bpm) || bpm <= 0)
+            bpm = tempo;
+        bpm = std::clamp(bpm, 1., 1000.);
+        double expected = position(offset);
+        bool seek = running && haveBeat && std::abs(ppq - expected) > 1. / 64.;
+        if (playing == running && !seek && bpm == tempo)
+            return;
+        beat = haveBeat ? ppq : expected;
+        beatFrame = hostFrame + offset;
+        playing = running;
+        tempo = bpm;
+        updateMotion();
+        alignLfo(offset);
+    }
+    void preparePatch() {
+        for (int n = 1; n <= 4; ++n) {
+            unsigned bit = 1u << (n - 1);
+            if (!(shapeDirty & bit))
+                continue;
+            int base = op(n);
+            int offset = n == 1 ? p[Body] : n == 2 ? p[Bite] : n == 4 ? p[Bite] / 2 : 0;
+            for (int j = 0; j < 6; ++j) {
+                const int i = base + blendFields[j];
+                int value = p[i];
+                if (p[Morph]) {
+                    int b = p[MorphTo] ? presetTable[p[MorphTo] - 1].data[i] : p[bField(n, j)];
+                    value = (value * (100 - p[Morph]) + b * p[Morph] + 50) / 100;
+                }
+                if (!j)
+                    value = std::clamp(value + offset, 0, 99);
+                if (n >= 3 && blendFields[j] == Decay)
+                    value = std::clamp(value - p[EdgeDecay], 0, 31);
+                if (sound[i] != value) {
+                    sound[i] = value;
+                    (j ? envDirty : levelDirty) |= bit;
+                }
+            }
+            int velocity = std::clamp(p[base + Velocity] + (n == 1 ? 0 : p[Touch]), 0, 7);
+            if (sound[base + Velocity] != velocity) {
+                sound[base + Velocity] = velocity;
+                dirty |= bit;
+            }
+        }
+        shapeDirty = 0;
+    }
+    void notify(int ch, int k, int id) {
+        if (ended && id >= 0)
+            ended(user, ch, k, id);
+    }
+    void endAll() {
+        while (stacked) {
+            const auto &h = held[--stacked];
+            notify(h.channel, h.key, h.id);
+        }
+        for (auto &v : voices)
+            if (v.key >= 0)
+                finish(v);
+        lastKey = -1;
+    }
+    void change(int i, int value, uint32_t offset = 0) {
         if (p[i] == value)
             return;
-        p[i] = value;
-        // Operator edits only invalidate that operator. Routing and key changes affect all four.
+        if (i == Mode)
+            endAll();
+        p[i] = sound[i] = value;
         if (i == Algorithm || i == Transpose)
             dirty = 15;
-        else if (i >= Globals)
-            dirty |= 1u << ((i - Globals) / Fields);
+        else if (i >= Globals && i < Original) {
+            unsigned bit = 1u << ((i - Globals) / Fields);
+            int f = field(i);
+            if (f == Level || f == Enabled)
+                levelDirty |= bit;
+            else if ((f >= Attack && f <= Release) || f == RateScale)
+                envDirty |= bit;
+            else
+                dirty |= bit;
+            if (p[Morph] || p[Body] || p[Bite] || p[EdgeDecay] || p[Touch])
+                shapeDirty |= bit;
+        } else if (i >= Variation) {
+            if (p[Morph] && !p[MorphTo])
+                shapeDirty |= 1u << ((i - Variation) / 6);
+        } else if (i >= Original) {
+            if (i <= Touch) {
+                constexpr unsigned affected[] = {1, 10, 12, 14};
+                shapeDirty |= affected[i - Body];
+            } else if (i == Morph || i == MorphTo) {
+                if (i == Morph || p[Morph])
+                    shapeDirty = 15;
+            } else {
+                updateMotion();
+                if (i == Sync || i == LfoReset)
+                    alignLfo(offset);
+            }
+        }
         if (!live)
             volume = p[Volume];
     }
     void finish(Voice &v) {
-        if (ended)
-            ended(user, v);
+        notify(v.channel, v.key, v.id);
         v.key = -1;
-        if (--live == 0) {
-            prev = next = dc = 0;
+        if (live && --live == 1) {
+            for (int i = 0; i < countVoices; ++i)
+                if (voices[i].key >= 0) {
+                    solo = i;
+                    break;
+                }
         }
+        if (!live)
+            prev = next = dc = 0;
+    }
+    void rollNoise() {
+        seed = seed * 1664525u + 1013904223u;
+        heldNoise = float(seed >> 8) / 8388608.f - 1;
+    }
+    void startLfo(uint32_t offset) {
+        if (live && p[LfoReset] != 1)
+            return;
+        lfo = 0;
+        alignLfo(offset);
+        if (p[Shape] == 3 && (p[Sync] || p[LfoReset] || p[LfoTone]))
+            rollNoise();
     }
     float oscillator() const {
         switch (p[Shape]) {
@@ -296,14 +475,18 @@ struct Engine {
         }
     }
     float modulation(const Voice &v) const {
-        float factor = std::min(1.f, float(clock - v.start) / (1 + float(p[Delay] * p[Delay] * 25)));
         if (!p[Delay])
-            factor = 1;
-        return oscillator() * factor;
+            return oscillator();
+        return oscillator() * std::min(1.f, float(clock - v.start) / (1 + float(p[Delay] * p[Delay] * 25)));
     }
     float pitch(const Voice &v, float mod) const {
         float depth = p[Depth] + p[Wheel] * wheel[v.channel];
-        return t.ratio(bend[v.channel] * p[Bend] + v.tuning + p[Tune] * .01f + mod * depth * .0075f);
+        float semi = bend[v.channel] * p[Bend] + v.tuning + p[Tune] * .01f + mod * depth * .0075f;
+        if (p[PitchEnv])
+            semi += p[PitchEnv] * std::max(0.f, 1.f - float(clock - v.start) * pitchRate);
+        if (v.slideFrom)
+            semi += v.slide(clock);
+        return t.ratio(semi);
     }
     void tune(Voice &v, float semitones) {
         if (v.tuning == semitones)
@@ -314,16 +497,132 @@ struct Engine {
         for (auto &o : v.ops)
             o.setPitch(pm);
     }
+    void expression(int ch, int k, int id, float value, bool pressure) {
+        for (int i = 0; i < stacked; ++i)
+            if (held[i].matches(ch, k, id))
+                (pressure ? held[i].pressure : held[i].tuning) = value;
+        for (auto &v : voices)
+            if (v.matches(ch, k, id)) {
+                if (pressure)
+                    v.pressure = value;
+                else
+                    tune(v, value);
+            }
+    }
+    void resetControllers(int ch) {
+        sustain(ch, false);
+        bend[ch] = wheel[ch] = channelPressure[ch] = 0;
+        tie[ch] = false;
+        portamento[ch] = -1;
+        for (auto &v : voices)
+            if (v.matches(ch, -1, -1))
+                v.pressure = -1;
+        for (int i = 0; i < stacked; ++i)
+            if (held[i].channel == ch)
+                held[i].pressure = -1;
+    }
+    int routed(int route, int i, int depth) const {
+        if (route == 0)
+            return i == 1 ? depth : i == 3 ? depth / 2 : 0;
+        if (route == 1)
+            return (carriers(p[Algorithm]) & (1 << i)) ? 0 : depth;
+        return (route == 6 || route == i + 2) ? depth : 0;
+    }
     void control(Voice &v, bool advance) {
         float mod = modulation(v);
         float pm = pitch(v, mod);
         int am = int((1 - mod) * p[Tremolo] * 5.f);
-        for (auto &o : v.ops)
-            o.control(t, pm, am, advance);
+        if (!expressive) {
+            for (auto &o : v.ops)
+                o.control(t, pm, am, advance);
+            return;
+        }
+        float press = v.pressure >= 0 ? v.pressure : channelPressure[v.channel];
+        int fm = int((p[Pressure] * press + p[WheelTone] * wheel[v.channel]) * 256);
+        int lfoFm = int(mod * p[LfoTone] * 256);
+        for (int i = 0; i < 4; ++i) {
+            int level = routed(p[ExpressionRoute], i, fm) + routed(p[LfoRoute], i, lfoFm);
+            v.ops[i].control(t, pm, am, advance, level);
+        }
     }
-    void on(int ch, int k, int id, int vel, uint64_t frameStart) {
+    void removeHeld(int index, bool sendEnd) {
+        auto &h = held[index];
+        if (sendEnd)
+            notify(h.channel, h.key, h.id);
+        --stacked;
+        for (int i = index; i < stacked; ++i)
+            held[i] = held[i + 1];
+    }
+    void monoNote(const HeldKey &note, uint32_t offset, bool returning = false, bool repressed = false) {
+        Voice &v = voices[0];
+        const bool overlap =
+            v.key >= 0 && v.held && (v.key != note.key || v.channel != note.channel || v.id != note.id);
+        const int source = returning ? -1 : portamento[note.channel];
+        const bool carry =
+            overlap && live && !repressed && (p[Mode] == 2 || tie[note.channel] || source >= 0) && !p[Retrigger];
+        if (!returning)
+            portamento[note.channel] = -1;
+        float from = source >= 0 ? float(source) : v.key >= 0 ? v.key + v.slide(clock) : float(lastKey);
+        if (overlap && !returning) {
+            if (stacked == 128)
+                removeHeld(0, true);
+            held[stacked++] = {v.key, v.channel, v.id, v.velocity, v.tuning, v.pressure, v.order};
+        } else if (v.key >= 0)
+            notify(v.channel, v.key, v.id);
+        if (!carry) {
+            const int cut = live ? v.last : 0;
+            v.carry = v.last = cut;
+            v.fade = cut ? 64 : 0;
+            v.fb1 = v.fb2 = 0;
+            v.start = clock;
+        }
+        startLfo(offset);
+        if (!live) {
+            volume = p[Volume];
+            fraction = 0;
+            until = 0;
+            solo = 0;
+            live = 1;
+        }
+        // MPC ties carry the envelope but change pitch immediately. CC84 alone is a slide.
+        const bool slide =
+            p[Glide] && from >= 0 && !tie[note.channel] && (overlap || p[Mode] == 1 || source >= 0);
+        v.slideStart = clock;
+        v.slideFrom = slide ? from - note.key : 0;
+        v.slideRate = slide ? float(1000. / (chipRate * glideMs(p[Glide]))) : 0;
+        lastKey = v.key = note.key;
+        v.channel = note.channel;
+        v.id = note.id;
+        v.velocity = note.velocity;
+        v.pressure = note.pressure;
+        v.tuning = note.tuning;
+        v.held = true;
+        v.pedal = false;
+        v.order = note.order;
+        v.configure(t, sound, !carry);
+        control(v, false);
+    }
+    void on(int ch, int k, int id, int vel, uint64_t frameStart, uint32_t offset) {
         if (k < 0 || k > 127 || ch < 0 || ch > 15)
             return;
+        if (shapeDirty)
+            preparePatch();
+        if (p[Mode]) {
+            auto &v = voices[0];
+            if (v.held && v.matches(ch, k, id) && id == v.id && v.order > frameStart && v.velocity > vel)
+                return;
+            bool repressed = false;
+            for (int i = stacked - 1; i >= 0; --i)
+                if (held[i].channel == ch && held[i].key == k && held[i].id == id) {
+                    if (held[i].order > frameStart && held[i].velocity > vel)
+                        return;
+                    removeHeld(i, true);
+                    repressed = true;
+                    break;
+                }
+            monoNote({k, ch, id, vel, 0, -1, ++order}, offset, false, repressed);
+            return;
+        }
         // Reuse a free slot first, then a release tail, a sustained note, or a held key.
         const auto rank = [](const Voice &v) { return v.held ? 2 : v.pedal ? 1 : 0; };
         Voice *best = nullptr;
@@ -342,13 +641,16 @@ struct Engine {
         int cut = v.key < 0 ? 0 : v.last;
         if (v.key >= 0)
             finish(v);
+        startLfo(offset);
         if (!live) {
-            lfo = 0;
+            solo = int(best - voices);
             until = 0;
             fraction = 0;
             volume = p[Volume];
         }
         ++live;
+        v.pressure = -1;
+        v.slideFrom = 0;
         v.carry = cut;
         v.fade = cut ? 64 : 0;
         v.last = cut;
@@ -362,13 +664,26 @@ struct Engine {
         v.start = clock;
         v.order = ++order;
         v.fb1 = v.fb2 = 0;
-        v.configure(t, p, true);
+        v.configure(t, sound, true);
         control(v, false);
     }
-    void off(int ch, int k, int id, bool choke) {
+    void off(int ch, int k, int id, bool choke, uint32_t offset) {
+        if (p[Mode]) {
+            for (int i = stacked - 1; i >= 0; --i)
+                if (held[i].matches(ch, k, id))
+                    removeHeld(i, true);
+            if (voices[0].matches(ch, k, id) && stacked) {
+                if (shapeDirty)
+                    preparePatch();
+                monoNote(held[--stacked], offset, true);
+                return;
+            }
+            if (choke && (ch < 0 || voices[0].channel == ch))
+                lastKey = -1;
+        }
         for (auto &v : voices)
             if (v.matches(ch, k, id)) {
-                if (choke)
+                if (choke || !live)
                     finish(v);
                 else if (v.held) {
                     v.held = false;
@@ -389,28 +704,40 @@ struct Engine {
     void advance() {
         if (!until) {
             until = tick;
-            lfo += t.speed[p[Speed]];
+            if (shapeDirty)
+                preparePatch();
+            lfo += p[Sync] ? syncStep : t.speed[p[Speed]];
             if (lfo >= 1) {
                 lfo -= 1;
-                seed = seed * 1664525u + 1013904223u;
-                heldNoise = float(seed >> 8) / 8388608.f - 1;
+                rollNoise();
             }
             for (auto &v : voices)
                 if (v.key >= 0) {
                     if (dirty)
-                        v.configure(t, p, false, dirty);
+                        v.configure(t, sound, false, dirty);
+                    if (levelDirty | envDirty)
+                        v.reshape(t, sound, levelDirty & ~dirty, envDirty & ~dirty);
                     control(v, v.start != clock);
-                    if (v.silent(carriers(p[Algorithm])))
-                        finish(v);
+                    if (v.silent(carriers(p[Algorithm]))) {
+                        if (stacked && v.held) {
+                            // Sleep a decayed mono voice but retain its identity for key-up.
+                            live = 0;
+                            prev = next = dc = 0;
+                        } else
+                            finish(v);
+                    }
                 }
-            dirty = 0;
+            dirty = levelDirty = envDirty = 0;
         }
         --until;
         ++clock;
         int sum = 0;
-        for (auto &v : voices)
-            if (v.key >= 0)
-                sum += v.sample(t, p[Algorithm], p[Feedback]);
+        if (live == 1)
+            sum = voices[solo].sample(t, p[Algorithm], p[Feedback]);
+        else if (live)
+            for (auto &v : voices)
+                if (v.key >= 0)
+                    sum += v.sample(t, p[Algorithm], p[Feedback]);
         volume += (p[Volume] - volume) * .004f;
         // Short reconstruction filter and DC rejection for the asymmetric waves.
         float raw = sum * volume * (.0038f / 8192);

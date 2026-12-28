@@ -389,6 +389,32 @@ if(track_offset EQUAL -1)
 endif()
 string(REPLACE "${track_note}" "" events "${events}")
 
+# Poly pressure carries the same channel, key and optional ID as note-on.
+# Forward these directly without maintaining a second active-note list.
+string(FIND "${events}" "        if (_supportsPolyPressure && vstevent.type == Vst::Event::kPolyPressureEvent)" poly_begin)
+string(FIND "${events}" "        if (vstevent.type == Vst::Event::kNoteExpressionValueEvent)" poly_end)
+if(poly_begin LESS 0 OR poly_end LESS_EQUAL poly_begin)
+    message(FATAL_ERROR "Review VST3 poly pressure in this version of clap-wrapper")
+endif()
+string(SUBSTRING "${events}" 0 ${poly_begin} before_pressure)
+string(SUBSTRING "${events}" ${poly_end} -1 after_pressure)
+set(poly_pressure [=[        if (vstevent.type == Vst::Event::kPolyPressureEvent)
+        {
+          clap_multi_event_t n{};
+          auto& e = n.noteexpression;
+          e.header = {sizeof(e), uint32_t(vstevent.sampleOffset), CLAP_CORE_EVENT_SPACE_ID,
+                      CLAP_EVENT_NOTE_EXPRESSION, (vstevent.flags & Vst::Event::kIsLive) ? uint32_t(CLAP_EVENT_IS_LIVE) : 0u};
+          e.expression_id = CLAP_NOTE_EXPRESSION_PRESSURE;
+          e.note_id = vstevent.polyPressure.noteId;
+          e.port_index = 0;
+          e.channel = vstevent.polyPressure.channel;
+          e.key = vstevent.polyPressure.pitch;
+          e.value = vstevent.polyPressure.pressure;
+          _eventindices.push_back(_events.append(n));
+        }
+]=])
+set(events "${before_pressure}${poly_pressure}${after_pressure}")
+
 # Turn each point of an instrument parameter queue into a CLAP event. Leave
 # wrapper-owned preset selection and MIDI controller translation on their own
 # paths. CLAP will consume the ordinary points at the samples chosen by the host.

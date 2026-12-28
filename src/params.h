@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
-#define LATENIGHT_VERSION "0.1.4"
+#define LATENIGHT_VERSION "0.2.0"
 namespace latenight {
 enum Global {
     Algorithm,
@@ -46,7 +46,46 @@ enum Field {
 constexpr int op(int n, Field f = Level) {
     return Globals + (n - 1) * Fields + f;
 }
-constexpr int Count = Globals + 4 * Fields, Pages = Count / 6;
+// The original four operator blocks stay at IDs 12 through 83.
+constexpr int Original = Globals + 4 * Fields;
+enum Performance {
+    Body = Original,
+    Bite,
+    EdgeDecay,
+    Touch,
+    Pressure,
+    Glide,
+    Mode,
+    Retrigger,
+    WheelTone,
+    ExpressionRoute,
+    PitchEnv,
+    PitchTime,
+    Sync,
+    LfoReset,
+    LfoTone,
+    LfoRoute,
+    Morph,
+    MorphTo,
+    Variation
+};
+constexpr int Count = Variation + 24, Pages = Count / 6, PlayPage = Original / 6, BPage = Variation / 6;
+constexpr int bField(int n, int slot = 0) {
+    return Variation + (n - 1) * 6 + slot;
+}
+constexpr Field blendFields[] = {Level, Attack, Decay, Sustain, Tail, Release};
+constexpr const char *targets[] = {"2+4", "Mods", "OP1", "OP2", "OP3", "OP4", "All"};
+constexpr const char *modes[] = {"Poly", "Mono", "Legato"};
+constexpr const char *divisions[] = {"Free", "1/32", "1/16", "1/8T",  "1/8",    "1/8D",
+                                     "1/4T", "1/4",  "1/2",  "1 bar", "2 bars", "4 bars"};
+constexpr double cyclesPerBeat[] = {0, 8, 4, 3, 2, 4. / 3., 1.5, 1, .5, .25, .125, .0625};
+constexpr const char *resets[] = {"Phrase", "Key", "Song"};
+constexpr int glideMs(int v) {
+    return v * 4;
+}
+constexpr int pitchMs(int v) {
+    return (v + 1) * 5;
+}
 using Patch = std::array<int, Count>;
 struct Param {
     const char *name;
@@ -59,15 +98,27 @@ constexpr Param params[] = {
     {"Detune", -3, 3},    {"Fine", 0, 15},      {"Mode", 0, 1},         {"Attack", 0, 31},  {"Decay 1", 0, 31},
     {"Level 1", 0, 15},   {"Decay 2", 0, 31},   {"Release", 1, 15},     {"Shift", 0, 3},    {"Velocity", 0, 7},
     {"Rate scale", 0, 3}, {"Key scale", 0, 99}, {"AM", 0, 1},           {"Hz range", 0, 7}, {"Active", 0, 1}};
+constexpr Param performance[] = {
+    {"Body", -24, 24},     {"Bite", -24, 24},   {"Decay", -15, 15}, {"Touch", -7, 7},      {"Pressure", -32, 32},
+    {"Glide", 0, 125},     {"Voice", 0, 2},     {"Retrig", 0, 1},   {"Wheel FM", -32, 32}, {"FM route", 0, 6},
+    {"Pitch EG", -24, 24}, {"EG time", 0, 119}, {"Sync", 0, 11},    {"Reset", 0, 2},       {"LFO FM", -32, 32},
+    {"LFO dest", 0, 6},    {"Morph", 0, 100},   {"Morph to", 0, 8}};
+static_assert(Original == 84 && sizeof(performance) / sizeof(*performance) == Variation - Original);
 constexpr const Param &spec(int i) {
+    if (i >= Variation)
+        return params[int(Globals) + blendFields[(i - Variation) % 6]];
+    if (i >= Original)
+        return performance[i - Original];
     return params[i < Globals ? i : Globals + (i - Globals) % Fields];
 }
 constexpr int field(int i) {
-    return i < Globals ? -1 : (i - Globals) % Fields;
+    return i < Globals || i >= Original ? -1 : (i - Globals) % Fields;
 }
-constexpr const char *pages[] = {"Tone",      "LFO",       "OP1 Pitch", "OP1 EG",    "OP1 Touch",
-                                 "OP2 Pitch", "OP2 EG",    "OP2 Touch", "OP3 Pitch", "OP3 EG",
-                                 "OP3 Touch", "OP4 Pitch", "OP4 EG",    "OP4 Touch"};
+constexpr const char *pages[] = {"Tone",     "LFO",       "OP1 Pitch", "OP1 EG", "OP1 Touch", "OP2 Pitch",
+                                 "OP2 EG",   "OP2 Touch", "OP3 Pitch", "OP3 EG", "OP3 Touch", "OP4 Pitch",
+                                 "OP4 EG",   "OP4 Touch", "Play",      "Voice",  "Motion",    "B1 Shape",
+                                 "B2 Shape", "B3 Shape",  "B4 Shape"};
+static_assert(sizeof(pages) / sizeof(*pages) == Pages);
 constexpr const char *shapes[] = {"Saw", "Square", "Triangle", "Random"};
 constexpr double ratios[] = {.50,   .71,   .78,   .87,   1,     1.41,  1.57,  1.73,  2,     2.82,  3,
                              3.14,  3.46,  4,     4.24,  4.71,  5,     5.19,  5.65,  6,     6.28,  6.92,
@@ -89,8 +140,24 @@ inline double multiplier(int coarse, int fine) {
 inline int fixedHz(int coarse, int fine, int range) {
     return (std::max(8, (coarse / 4) * 16 + fine)) << range;
 }
+inline const char *variationName(int i);
 inline void format(int i, int v, char *s, size_t n) {
-    if (i == Shape)
+    if (i == Mode || i == Sync || i == LfoReset || i == ExpressionRoute || i == LfoRoute || i == MorphTo)
+        std::snprintf(s, n, "%s",
+                      i == Mode       ? modes[v]
+                      : i == Sync     ? divisions[v]
+                      : i == LfoReset ? resets[v]
+                      : i == MorphTo  ? variationName(v)
+                                      : targets[v]);
+    else if (i == Glide || i == PitchTime)
+        std::snprintf(s, n, "%dms", i == Glide ? glideMs(v) : pitchMs(v));
+    else if (i == Retrigger)
+        std::snprintf(s, n, "%s", v ? "On" : "Off");
+    else if (i == Morph)
+        std::snprintf(s, n, "%d%%", v);
+    else if (i >= Original && i < Variation && spec(i).lo < 0)
+        std::snprintf(s, n, "%+d", v);
+    else if (i == Shape)
         std::snprintf(s, n, "%s", shapes[v]);
     else if (field(i) == Ratio)
         std::snprintf(s, n, "%.2fx", ratios[v]);
@@ -112,10 +179,23 @@ struct Preset {
     const char *key;
     Patch data;
 };
-constexpr Patch bass = {2, 7, -12, 78, 0, 2, 2,  25, 0, 7,  50, 0, 99, 0,  1, 0,  0, 0, 31, 9, 0,
-                        0, 8, 0,   0,  1, 0, 0,  0,  1, 74, 0,  1, 0,  0,  0, 31, 9, 0, 0,  8, 0,
-                        1, 1, 0,   0,  0, 1, 71, 4,  5, -3, 0,  0, 31, 17, 0, 0,  8, 0, 1,  1, 0,
-                        0, 0, 1,   79, 4, 1, 0,  0,  0, 31, 16, 3, 7,  8,  0, 3,  0, 0, 0,  2, 1};
+constexpr Patch withVariation(Patch p) {
+    p[PitchTime] = 4;
+    for (int n = 1; n <= 4; n++) {
+        for (int j = 0; j < 6; ++j)
+            p[bField(n, j)] = p[op(n, blendFields[j])];
+        // Start B as a brighter, more sustained variation of this sound.
+        if (n > 1 && p[bField(n)]) {
+            p[bField(n)] = std::min(99, p[bField(n)] + (n == 2 ? 10 : 5));
+            p[bField(n, 2)] = std::max(0, p[bField(n, 2)] - 3);
+        }
+    }
+    return p;
+}
+constexpr Patch bass = withVariation({2, 7, -12, 78, 0, 2, 2,  25, 0, 7,  50, 0, 99, 0,  1, 0,  0, 0, 31, 9, 0,
+                                      0, 8, 0,   0,  1, 0, 0,  0,  1, 74, 0,  1, 0,  0,  0, 31, 9, 0, 0,  8, 0,
+                                      1, 1, 0,   0,  0, 1, 71, 4,  5, -3, 0,  0, 31, 17, 0, 0,  8, 0, 1,  1, 0,
+                                      0, 0, 1,   79, 4, 1, 0,  0,  0, 31, 16, 3, 7,  8,  0, 3,  0, 0, 0,  2, 1});
 constexpr Patch voice(int a, int fb, std::array<int, 4> ratiosIn, std::array<int, 4> levels,
                       std::array<int, 4> waves, int attack, int decay, int release) {
     Patch p = bass;
@@ -134,7 +214,7 @@ constexpr Patch voice(int a, int fb, std::array<int, 4> ratiosIn, std::array<int
         p[k + Sustain] = p[k + Tail] = 0;
         p[k + Velocity] = 1;
     }
-    return p;
+    return withVariation(p);
 }
 constexpr Patch keys() {
     auto p = voice(5, 3, {4, 4, 4, 42}, {99, 77, 91, 82}, {1, 1, 1, 2}, 31, 8, 6);
@@ -142,7 +222,7 @@ constexpr Patch keys() {
     p[op(4, Velocity)] = 5;
     p[op(2, Velocity)] = 3;
     p[op(3, Detune)] = 2;
-    return p;
+    return withVariation(p);
 }
 constexpr Patch pad() {
     auto p = voice(7, 4, {0, 4, 8, 4}, {98, 96, 91, 68}, {1, 2, 1, 1}, 12, 7, 4);
@@ -151,7 +231,7 @@ constexpr Patch pad() {
     p[Depth] = 13;
     p[Tremolo] = 25;
     p[op(2, Am)] = 1;
-    return p;
+    return withVariation(p);
 }
 constexpr Preset presetTable[] = {
     {"1991 Bass", "bass-1991", bass},
@@ -163,6 +243,10 @@ constexpr Preset presetTable[] = {
     {"Hollow Reed", "reed", voice(4, 3, {4, 8, 4, 10}, {99, 70, 68, 71}, {1, 1, 2, 1}, 18, 6, 8)},
     {"Pure Sine", "sine", voice(8, 0, {4, 4, 4, 4}, {99, 99, 99, 99}, {1, 1, 1, 1}, 31, 0, 7)}};
 constexpr int Presets = sizeof(presetTable) / sizeof(*presetTable);
+static_assert(Presets == performance[MorphTo - Original].hi);
+inline const char *variationName(int i) {
+    return i ? presetTable[i - 1].name : "Custom";
+}
 constexpr int carriers(int a) {
     return a == 8 ? 15 : a >= 6 ? 7 : a == 5 ? 5 : 1;
 }

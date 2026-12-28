@@ -29,6 +29,7 @@ struct Events {
             clap_event_param_value param;
             clap_event_note note;
             clap_event_note_expression_t expression;
+            clap_event_transport_t transport;
             clap_event_midi midi;
         };
     };
@@ -67,6 +68,19 @@ struct Events {
             channel,
             key,
             semitones};
+        list.push_back(a);
+    }
+    void pressure(uint32_t time, int key, int id, int ch, double level) {
+        tune(time, key, id, ch, level);
+        list.back().expression.expression_id = CLAP_NOTE_EXPRESSION_PRESSURE;
+    }
+    void tempo(uint32_t time, double bpm, double beat = 0) {
+        Any a{};
+        a.transport.header = {sizeof(clap_event_transport_t), time, 0, CLAP_EVENT_TRANSPORT, 0};
+        a.transport.flags =
+            CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_HAS_BEATS_TIMELINE;
+        a.transport.tempo = bpm;
+        a.transport.song_pos_beats = clap_beattime(beat * CLAP_BEATTIME_FACTOR);
         list.push_back(a);
     }
     void midi(uint32_t time, uint8_t status, uint8_t d1, uint8_t d2) {
@@ -108,10 +122,14 @@ static uint64_t hashAudio(const Stereo &s) {
     return h;
 }
 static bool reject = false;
+static std::vector<int> *endedNotes = nullptr;
 static std::vector<int> sent;
 static clap_output_events_t output{nullptr, [](const clap_output_events_t *, const clap_event_header_t *h) {
                                        if (reject)
                                            return false;
+                                       if (h->type == CLAP_EVENT_NOTE_END && endedNotes)
+                                           endedNotes->push_back(
+                                               reinterpret_cast<const clap_event_note_t *>(h)->note_id);
                                        if (h->type != CLAP_EVENT_NOTE_END)
                                            sent.push_back(h->type);
                                        return true;
@@ -135,11 +153,12 @@ extern "C" __attribute__((used, noinline)) void measure_end() {
     asm volatile("nop; nop" ::: "memory");
 }
 #endif
-static void block(Events &ev, float *l, float *r, int n) {
+static void block(Events &ev, float *l, float *r, int n, const clap_event_transport_t *transport = nullptr) {
     float *channels[] = {l, r};
     clap_audio_buffer_t out{channels, nullptr, 2, 0, 0};
     clap_process_t b{};
     b.frames_count = n;
+    b.transport = transport;
     b.audio_outputs = &out;
     b.audio_outputs_count = 1;
     b.in_events = &ev.in;
@@ -325,6 +344,8 @@ static void bassResponse() {
     puts("PASS 1991 Bass octave decay and velocity response");
 }
 
+#include "performance.h"
+
 int main(int argc, char **argv) {
     assert(argc >= 3);
     auto lib = dlopen(argv[1], RTLD_LOCAL | RTLD_NOW);
@@ -397,6 +418,8 @@ int main(int argc, char **argv) {
     auto load = [&](int i) {
         assert(presets->from_location(p, CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, nullptr, presetTable[i].key));
     };
+    load(0);
+    testPerformance(presets, params, state);
     load(0);
     voiceEvents();
     bassResponse();
@@ -487,7 +510,7 @@ int main(int argc, char **argv) {
     assert(std::equal(left, left + 64, reference.begin()));
     Stream st;
     assert(state->save(p, &st.out));
-    assert(st.bytes.size() == 90 && std::memcmp(st.bytes.data(), "LNTG", 4) == 0);
+    assert(st.bytes.size() == 6 + Count && st.bytes[4] == 2 && std::memcmp(st.bytes.data(), "LNTG", 4) == 0);
     p->stop_processing(p);
     p->deactivate(p);
     load(3);
@@ -523,37 +546,92 @@ int main(int argc, char **argv) {
     assert(ui->render(p, &surface, true, &rect, 1) == 1 && rect.width == 780 && rect.height == 285);
     assert(writePng((prefix + ".png").c_str(), pixels.data(), 780, 285, 784));
     assert(ui->render(p, &surface, false, &rect, 1) == 0);
-    const auto tone = pixels;
+    const auto initialPlay = pixels;
     std::fill(pixels.begin(), pixels.end(), 0);
-    assert(ui->render(p, &surface, true, &rect, 1) == 1 && pixels == tone);
+    assert(ui->render(p, &surface, true, &rect, 1) == 1 && pixels == initialPlay);
     const auto *v1 = static_cast<const sixteen_plugin_screen_v1_t *>(p->get_extension(p, SIXTEEN_EXT_SCREEN_V1));
     assert(v1);
-    // The routing diagram and the four mesh displays open the same operator pages.
+    auto tap = [&](int x, int y) {
+        ui->touch(p, 0, x, y);
+        ui->touch(p, 2, x, y);
+    };
+    auto swipe = [&](int x, int dy) {
+        ui->touch(p, 0, x, 190);
+        ui->touch(p, 1, x, 190 - dy);
+        ui->touch(p, 2, x, 190 - dy);
+    };
+    auto bank = [&](int page) {
+        uint32_t ids[6];
+        char title[96]{};
+        assert(v1->knobs(p, ids, title) && !std::strcmp(title, pages[page]));
+        for (int j = 0; j < 6; j++)
+            assert(ids[j] == unsigned(page * 6 + j));
+    };
+    bank(PlayPage);
+    assert(writePng((prefix + "-play.png").c_str(), pixels.data(), 780, 285, 784));
+    assert(ui->selector_turn(p, 1));
+    bank(0);
+    assert(ui->render(p, &surface, false, &rect, 1) == 1);
+    assert(writePng((prefix + "-tone.png").c_str(), pixels.data(), 780, 285, 784));
+    // Routing nodes and the operator row address the same four pitch banks.
     for (int i = 0; i < 4; ++i) {
-        const int nodeX[] = {204, 131, 53, 53}, nodeY[] = {79, 79, 97, 62};
-        for (bool useNode : {true, false}) {
-            int x = useNode ? nodeX[i] : 312 + i * 132, y = useNode ? nodeY[i] : 79;
-            ui->touch(p, 0, x, y);
-            ui->touch(p, 2, x, y);
-            uint32_t ids[6]{};
-            char title[96]{};
-            assert(v1->knobs(p, ids, title));
-            for (int j = 0; j < 6; ++j)
-                assert(ids[j] == unsigned(op(i + 1) + j));
-            ui->touch(p, 0, 65, 260);
-            ui->touch(p, 2, 65, 260);
+        const int nodeX[] = {205, 136, 63, 63}, nodeY[] = {156, 156, 198, 113};
+        tap(nodeX[i], nodeY[i]);
+        bank(2 + 3 * i);
+        tap(320, 14);
+    }
+    for (int page = 0; page < Pages; page++) {
+        if (page == 0)
+            tap(320, 14);
+        else if (page == PlayPage)
+            tap(180, 14);
+        else if (page == 15)
+            tap(590, 14);
+        else if (page == 1 || page >= 16) {
+            tap(715, 14);
+            tap(page == 1 ? 57 : 183 + (page - 16) * 136, 51);
+        } else {
+            tap(460, 14);
+            tap(55 + (page - 2) / 3 * 111, 51);
+            tap(500 + (page - 2) % 3 * 111, 51);
+        }
+        bank(page);
+        assert(ui->render(p, &surface, false, &rect, 1) == unsigned(page != 0));
+        assert(ui->render(p, &surface, false, &rect, 1) == 0);
+        // Check every encoder against an independent whole repaint. The host
+        // must never have to upload a pixel outside the reported rectangle.
+        for (int j = 0; j < 6; ++j) {
+            int id = 6 * page + j;
+            for (int value : {bass[id] == spec(id).hi ? spec(id).lo : spec(id).hi, bass[id]}) {
+                Events edit;
+                edit.param(0, id, value);
+                params->flush(p, &edit.in, &output);
+                auto before = pixels;
+                assert(ui->render(p, &surface, false, &rect, 1) == 1);
+                assert(rect.y > 0 && rect.x >= 0 && rect.x + rect.width <= 780 && rect.y + rect.height <= 285);
+                if (page == PlayPage)
+                    assert(rect.width <= 137);
+                for (int y = 0; y < 285; y++)
+                    for (int x = 0; x < 784; x++)
+                        if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height)
+                            assert(before[y * 784 + x] == pixels[y * 784 + x]);
+                const auto incremental = pixels;
+                assert(ui->render(p, &surface, true, &rect, 1) == 1 && pixels == incremental);
+            }
         }
     }
-    ui->touch(p, 0, 555, 260);
-    ui->touch(p, 2, 555, 260);
-    ui->touch(p, 0, 570, 80);
-    ui->touch(p, 2, 570, 80);
+    ui->selector_push(p);
+    bank(PlayPage);
+    ui->selector_push(p);
+    bank(Pages - 1);
+    tap(460, 14);
+    tap(276, 52);
+    tap(610, 52);
+    bank(9);
     assert(ui->render(p, &surface, false, &rect, 1) == 1);
     assert(writePng((prefix + "-env.png").c_str(), pixels.data(), 780, 285, 784));
     sent.clear();
-    ui->touch(p, 0, 180, 201);
-    ui->touch(p, 1, 180, 159);
-    ui->touch(p, 2, 180, 159);
+    swipe(180, 42);
     reject = true;
     params->flush(p, nullptr, &output);
     reject = false;
@@ -563,7 +641,7 @@ int main(int argc, char **argv) {
     // A host echo at frame zero must not erase an unflushed edit or strand its gesture.
     sent.clear();
     constexpr int decay = op(3, Decay);
-    ui->selector_turn(p, -3);
+    swipe(180, -15);
     double edited, received;
     assert(params->get_value(p, decay, &edited) && edited > 0);
     Events echo;
@@ -574,11 +652,27 @@ int main(int argc, char **argv) {
                                      CLAP_EVENT_PARAM_GESTURE_END}));
     params->flush(p, &echo.in, &output);
     assert(params->get_value(p, decay, &received) && received == 0);
-    ui->selector_turn(p, 5);
+    swipe(180, 26);
     load(0);
     sent.clear();
     params->flush(p, nullptr, &output);
     assert(sent.empty());
+    tap(710, 14);
+    tap(710, 51);
+    bank(Pages - 1);
+    sent.clear();
+    swipe(55, -4);
+    params->flush(p, nullptr, &output);
+    double last = 0;
+    assert(params->get_value(p, bField(4), &last) && last == bass[bField(4)] - 2 && sent.size() == 3);
+    // A mode edit must reach the engine before a note in the very first frame.
+    tap(595, 14);
+    tap(55, 199);
+    Events first;
+    first.note(0, CLAP_EVENT_NOTE_ON, 55, .9);
+    first.param(0, Mode, 0); // A host may echo the previous value after the key at the same offset.
+    block(first, left, right, 64);
+    assert(params->get_value(p, Mode, &last) && last == 2 && peak(Stereo(left, left + 64)) > .001);
     ui->on_close(p);
 #elif defined(MPC)
     auto ui = static_cast<const sample_screen_t *>(p->get_extension(p, SAMPLE_SCREEN_CLAP));

@@ -1,10 +1,16 @@
-# hdslave Late Night 0.1.4
+# hdslave Late Night 0.2.0
 
 An eight-voice, four-operator FM instrument for DriftOS on the SP-16, MPC Sample with hdslaveOS, and macOS and Windows hosts. It starts on **1991 Bass**. Play a low note softly, strike it hard, then hold it. The bright edge should give way to a round fundamental.
 
-![Tone page with the routing and four operator waves](docs/tone.webp)
+![1991 Bass on the DriftOS Classic Play page with six encoder assignments](docs/sp16-play.webp)
 
 This is a local test build. It has not yet run on the SP-16 or MPC hardware. The desktop editions use the same engine and expose both CLAP and VST3.
+
+### Changes in 0.2.0
+
+On the SP-16, start on **Play**. The six knobs in DriftOS control **Body**, **Bite**, **Decay**, **Touch**, **Pressure** and **Glide** from left to right. Turn a knob and the diagram above it changes. Try **Pressure +12** for brighter accents. Set **Glide to 52 ms**, tap **Voice** and choose **Legato** to connect overlapping notes. The new [performance guide](docs/performance.md) covers playing, modulation and morphing.
+
+1991 Bass still opens in eight-voice Poly. All eight factory sounds start with the new offsets and modulation depths at zero. Existing automation IDs 0–83 and factory keys are unchanged. The instrument reads version 1 LNTG sounds from 0.1.3 and 0.1.4. Save a copy if you still need the older plug-in to open a project. The new controls require version 2 states.
 
 ### Changes in 0.1.4
 
@@ -26,29 +32,46 @@ The panel has an olive patch display, amber selection lights, a routing diagram 
 
 ## Play and edit
 
-On SP-16 and desktop, the arrows beside the sound name step through the factory sounds. An asterisk marks an edited sound. Selecting a sound replaces the current edits and stops ringing voices. Save the project or a host preset first if you want to keep changes.
+Selecting a sound replaces the current edits and stops ringing voices. Save the project or a host preset first if you want to keep changes.
 
-- **SP-16** — Tap Tone, LFO or an operator along the bottom. The six encoders follow the six values on the screen. Drag a value vertically or use the selector to adjust the focused control. Press the selector to move focus. Tap an operator number in the routing diagram or its wireframe to open its Pitch page.
-- **Desktop** — Click the same tabs and drag the controls up and down. The editor follows host automation. The instrument presents a stereo output with the same signal on both sides.
+### DriftOS on SP-16
+
+Choose a sound from the DriftOS preset strip. The host shows the six parameter names and values under the diagrams. Each page assigns a new set to the encoders. You can also drag a diagram up or right to increase its value and down or left to decrease it. The first movement locks the direction and the control.
+
+- Tap **Tone** to see the algorithm. Tap a numbered node to open that operator’s Pitch page. Tap **Operator** to switch operators while keeping Pitch, Env or Touch selected.
+- Tap **Motion** for **LFO**, **Sync** and **B1–B4**. The Sync page includes Morph and its destination. Tap a list item to select it. Tap a waveform to cycle through shapes.
+- Turn the selector to browse pages. Press it to jump between Play and your last edit page. Tap the Late Night logo to return to Play. Operator and Motion remember their last subpage while the plug-in is open.
+
+![OP3 envelope and the six DriftOS controls](docs/sp16-operator.webp)
+
+### Desktop and MPC Sample
+
+- **Desktop** — Click the arrows beside the sound name to step through the factory sounds. An asterisk marks an edit. Click the tabs and drag the controls up and down. The editor follows host automation. The instrument sends the same signal to both stereo channels.
 - **MPC Sample** — Use −/+ for pages and Shift with −/+ for sounds. Turn the wheel to move the focus across both banks of three. Push to edit and push again to finish. The three knobs follow the visible bank. Amber marks under the values show physical knob positions until pickup.
+
+![Desktop Tone page](docs/tone.webp)
 
 ![MPC panel with the first three controls](docs/mpc.webp)
 
 ### Shape 1991 Bass
 
-In algorithm 2, OP4 and OP3 both modulate OP2, which modulates OP1. Amber marks the carriers that reach the output, and pale green marks the modulators. OP1 controls the body of the bass. Turn down **OP4 Level** a few steps to soften the bite. Raise **OP2 Level** to bring out the second harmonic. **OP3 Decay 1** controls how fast its extra edge falls away. Higher rate values move faster. The wireframes show the waveform, level and first decay toward Level 1. They stay still while the note plays.
+In algorithm 2, OP4 and OP3 both modulate OP2, which modulates OP1. Amber marks the carriers that reach the output, and pale green marks the modulators. OP1 controls the body of the bass. Turn down **OP4 Level** a few steps to soften the bite. Raise **OP2 Level** to bring out the second harmonic. **OP3 Decay 1** controls how fast its extra edge falls away. Higher rate values move faster. The wireframes illustrate the settings. They stay still while the note plays.
 
-![OP3 envelope page](docs/envelope.webp)
+![Desktop OP3 envelope page](docs/envelope.webp)
 
 | Page | Controls and use |
 | --- | --- |
 | Tone | Algorithm selects one of eight routings. Feedback returns OP4 to itself. Transpose is in semitones, Tune in cents and Bend in semitones. Output sets the final level. |
 | LFO | Choose saw, square, triangle or random hold. Speed and Delay set the modulation rate and fade-in. Pitch is the base depth, Wheel adds pitch modulation with CC1 and Tremolo controls operators with AM on. |
-| OP1–4 Pitch | Level, coarse ratio, W1–W8 wave, detune, fine and ratio/fixed mode. The wave header reports the combined ratio or fixed frequency. |
+| OP1–4 Pitch | Level, coarse ratio, W1–W8 wave, detune, fine and ratio/fixed mode. The desktop wave header reports the combined ratio or fixed frequency. |
 | OP1–4 Env | Attack, Decay 1, Level 1, Decay 2, Release and Shift. The first decay moves to Level 1. A second decay of zero holds there. Shift reduces envelope depth while the key is down. |
 | OP1–4 Touch | Velocity sensitivity, keyboard rate scaling, keyboard level scaling, AM enable, fixed frequency range and operator enable. Disable individual operators to hear their contribution. |
+| Play | Body, Bite, Decay, Touch, Pressure and Glide. These are offsets or performance controls. The operator pages still show your original settings. |
+| Voice | Choose Poly, Mono or Legato. Set Retrig, Wheel FM, FM route, Pitch EG and EG time. |
+| Motion | Set LFO sync, reset, FM depth and destination. Morph between the current sound and a custom or factory variation. |
+| B1–B4 Shape | Edit the custom variation by operator. Each page has Level, Attack, Decay 1, Level 1, Decay 2 and Release. |
 
-There are 14 pages and 84 stepped parameters. The instrument accepts CLAP notes and MIDI, per-note tuning, channel pitch bend, modulation wheel, sustain, all sound off, reset controllers and all notes off. Same-key MIDI strikes retrigger. Distinct CLAP note ids can overlap. For simultaneous strikes on the same key and note ID, the louder strike wins. When all eight voices are busy, the allocator takes a release tail first, then a pedal-held note, then a key still held down. The oldest note in each group goes first.
+There are 21 pages and 126 stepped parameters. The instrument accepts CLAP notes and MIDI, per-note tuning, channel pitch bend, modulation wheel, channel and key pressure, sustain, all sound off, reset controllers and all notes off. Same-key MIDI strikes retrigger. Distinct CLAP note ids can overlap. For simultaneous strikes on the same key and note ID, the louder strike wins. When all eight voices are busy, the allocator takes a release tail first, then a pedal-held note, then a key still held down. The oldest note in each group goes first.
 
 **Factory sounds** include 1991 Bass, Copper Tines, Night Glass, Soft Current, Cable Pluck, Sub Station, Hollow Reed and Pure Sine. The last one is a simple starting point for programming.
 
@@ -81,7 +104,7 @@ Velocity between measured points, key scaling, pitch and amplitude modulation de
 
 ## Cost and test coverage
 
-The engine precomputes its tables at activation and reserves all voices in the instance. The 1 KiB amplitude table stores both polarities so that the sample loop can combine waveform and envelope attenuation in a single addition. The render loop uses fixed storage and lookup tables. It requests sleep after voices and pending edits clear. A sample-accurate event can start a note within a block. Operator control changes take effect on the next internal control tick.
+The engine precomputes its tables at activation and reserves all voices in the instance. The 1 KiB amplitude table stores both polarities so that the sample loop can combine waveform and envelope attenuation in a single addition. The render loop uses fixed storage and lookup tables. A single playing voice bypasses the scan of the other seven slots. Level and envelope sweeps reuse frequency and velocity calculations. Morphing updates one set of operators and the engine skips FM modulation routing when its depths are zero. It requests sleep after voices and pending edits clear. A sample-accurate event can start a note within a block. Operator control changes take effect on the next internal control tick.
 
 Run `tools/bench.sh` to profile 128-frame calls at 48 kHz in the MPC profiler image. Counts include the small host loop and subtract a zero-block run. The workloads cover idle, bass, eight voices, forced stealing and OP2 Level automation. These counts cannot establish a real device's audio deadline margin.
 
@@ -89,9 +112,9 @@ Measured with Callgrind on the AArch64 build, 768 blocks per case, using the sup
 
 | Idle | 1991 Bass, one note | Eight voices | Voice stealing | Eight voices with 16 OP2 edits per block |
 | ---: | ---: | ---: | ---: | ---: |
-| 4,121 | 40,785 | 182,032 | 189,971 | 206,580 |
+| 4,170 | 37,154 | 185,863 | 193,903 | 195,667 |
 
-The tests measure the attack across three velocities and the level drop at five pitches after 1.5 seconds. They also check block boundaries, high-rate retriggers, tuning at note onset, parameter text, factory sounds, voice stealing, sustain, note IDs, controller resets, state, output bounds, competing panel and host edits, rejected edit events and panel navigation. Platform fingerprints are separate because floating-point evaluation can differ across toolchains.
+The tests measure the attack across three velocities and the level drop at five pitches after 1.5 seconds. They also check block boundaries, high-rate retriggers, tuning at note onset, parameter text, factory sounds, voice stealing, sustain, note IDs, controller resets, state, output bounds, competing panel and host edits, rejected edit events and panel navigation. Additional cases cover pressure targeting, pitch attack, overlapping and detached slides, ties, returning to held notes, tempo jumps and jitter, morph sweeps and state migration. Platform fingerprints are separate because floating-point evaluation can differ across toolchains.
 
 ## Installation
 

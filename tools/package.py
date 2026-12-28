@@ -40,7 +40,7 @@ def payload(target):
 def package(target):
     items = payload(target)
     for f in [ROOT / "README.md", ROOT / "LICENSE.txt", ROOT / "THIRD_PARTY.md",
-              *sorted((ROOT / "docs").glob("*.webp")), *sorted((ROOT / "licenses").rglob("*.txt"))]:
+              ROOT / "docs/performance.md", *sorted((ROOT / "docs").glob("*.webp")), *sorted((ROOT / "licenses").rglob("*.txt"))]:
         if "windows" in f.parts and target != "win":
             continue
         items.append((f, "LateNight/" + f.relative_to(ROOT).as_posix()))
