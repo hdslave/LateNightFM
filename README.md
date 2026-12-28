@@ -4,7 +4,9 @@ An eight-voice, four-operator FM instrument for DriftOS on the SP-16, MPC Sample
 
 ![1991 Bass on the DriftOS Classic Play page with six encoder assignments](docs/sp16-play.webp)
 
-See [Installation](#installation) for the right package for your host. The desktop editions include CLAP and VST3. Testing so far covers software hosts and emulation. Physical SP-16 and MPC Sample checks are still pending.
+**[Download 0.2.4](https://github.com/hdslave/LateNightFM/releases/tag/v0.2.4)**  ·  [SP-16](https://github.com/hdslave/LateNightFM/releases/download/v0.2.4/LateNightFM-0.2.4-SP-16.zip)  ·  [MPC Sample](https://github.com/hdslave/LateNightFM/releases/download/v0.2.4/LateNightFM-0.2.4-MPC-Sample.zip)  ·  [macOS universal](https://github.com/hdslave/LateNightFM/releases/download/v0.2.4/LateNightFM-0.2.4-macOS-universal.zip)  ·  [Windows x64](https://github.com/hdslave/LateNightFM/releases/download/v0.2.4/LateNightFM-0.2.4-Windows-x64.zip)  ·  [SHA-256](https://github.com/hdslave/LateNightFM/releases/download/v0.2.4/SHA256SUMS.txt)
+
+The desktop editions include CLAP and VST3. Testing so far covers software hosts and emulation. Physical SP-16 and MPC Sample checks are still pending.
 
 ### Changes in 0.2.4
 
