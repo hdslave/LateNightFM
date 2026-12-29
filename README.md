@@ -65,7 +65,9 @@ Choose a sound from the DriftOS preset strip. The host shows the six parameter n
 - **Desktop** — Click the arrows beside the sound name to step through the factory sounds. An asterisk marks an edit. Click the tabs and drag the controls up and down. The editor follows host automation. The instrument sends the same signal to both stereo channels.
 - **MPC Sample** — Use −/+ for pages. Open PRESETS in hdslaveOS to change sounds. Shift with −/+ controls undo and redo. Turn the wheel to move the focus across both banks of three. Push to edit and push again to finish. The three knobs follow the visible bank. Amber marks under the values show physical knob positions until pickup.
 
-![Desktop Tone page](docs/tone.webp)
+**Desktop opening screen** · Late Night FM 0.2.4 opens on Tone in the Mac CLAP host. The diagram shows which operators feed the output. Select an operator to edit its pitch, envelope and touch response. The SP-16 opens on Play.
+
+![Late Night FM 0.2.4 on macOS with the Tone routing diagram and four operator waveforms](docs/tone.webp)
 
 ![MPC panel with the first three controls](docs/mpc.webp)
 
