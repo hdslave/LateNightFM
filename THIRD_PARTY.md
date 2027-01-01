@@ -5,7 +5,7 @@ The instrument, its voicing and its editor use the [hdslave Plug-in License](LIC
 | Component | Use and notices |
 | --- | --- |
 | [CLAP](https://github.com/free-audio/clap) | Alexandre Bique and contributors. The instrument uses 1.2.9 headers. The desktop adapter uses 1.2.10 headers. [MIT](licenses/MIT-clap.txt) |
-| [SP-16 screen interface](https://github.com/hdslave/sp16plugins) | hdslave and sp16plugins contributors. Screen v1 and v2 headers. [MIT](licenses/MIT-sixteen.txt) |
+| [SP-16 screen interface](https://github.com/PimpMySP16/sp16plugins) | hdslave and sp16plugins contributors. Screen v1 and v2 headers. [MIT](licenses/MIT-sixteen.txt) |
 | Melodee screen interfaces | Kerem Kilic (Ellic Studio). Sample and Melodee screen ABI declarations in src. [MIT](licenses/MIT-melodee-screen.txt) |
 | [Inter](https://github.com/rsms/inter) | The Inter Project Authors. Rasterized lettering in src/ui/lettering.h. [SIL Open Font License](licenses/OFL-inter.txt) |
 | [Departure Mono](https://departuremono.com/) | Helena Zhang. Rasterized glyphs in src/ui/font.h. [SIL Open Font License](licenses/OFL-departure-mono.txt) |
